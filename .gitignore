@@ -1,0 +1,52 @@
+# Unity generated folders
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Asset store & cache
+/[Aa]ssets/AssetStoreTools*
+/[Aa]ssets/_Recovery/
+
+# Visual Studio / VS Code / Rider / IDE files
+.vs/
+.vscode/
+.idea/
+*.csproj
+*.unityproj
+*.sln
+*.slnx
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Unity3D generated meta / crash files
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+sysinfo.txt
+crashlytics-build.properties
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Temporary debug files in project root
+/AgentScripts/
+/*.py
+/fpc_debug.txt
+/player_comps.txt
+/smr_debug.txt
