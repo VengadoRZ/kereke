@@ -179,7 +179,8 @@ namespace StarterAssets
 		private void CacheHiddenFirstPersonBones()
 		{
 			if (_animator == null) return;
-			string[] hideBoneNames = { "mixamorig:Neck", "mixamorig:Head", "mixamorig:LeftArm", "mixamorig:RightArm" };
+			// Solo ocultamos cuello y cabeza para usar los brazos reales del soldado con el arma
+			string[] hideBoneNames = { "mixamorig:Neck", "mixamorig:Head" };
 			var found = new System.Collections.Generic.List<Transform>(hideBoneNames.Length);
 			foreach (var t in _animator.GetComponentsInChildren<Transform>(true))
 			{
@@ -221,9 +222,7 @@ namespace StarterAssets
 			foreach (var smr in renderers)
 			{
 				string rName = smr.name.ToLower();
-				// "body" es la malla desnuda que contiene el cuello y torso base que crea el cráter rosado en primera persona.
-				// La ropa táctica ("tops", "bottoms", "shoes") contiene el chaleco, camisa, pantalones y botas sin el cuello expuesto.
-				if (rName.Contains("mask") || rName.Contains("eye") || rName.Contains("eyelash") || rName.Contains("head") || rName == "body")
+				if (rName.Contains("mask") || rName.Contains("eye") || rName.Contains("eyelash") || rName.Contains("head"))
 				{
 					smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
 				}
@@ -294,13 +293,21 @@ namespace StarterAssets
 			_controller.center = new Vector3(0f, Mathf.Lerp(_controller.center.y, targetCenterY, Time.deltaTime * 12f), 0f);
 
 			// Adjust camera height and forward offset smoothly to keep eyes naturally aligned with body
+			// y despejar los brazos cuando el jugador apunta hacia arriba
 			if (CinemachineCameraTarget != null)
 			{
-				float targetCamY = _isCrouched ? CrouchingCameraY : StandingCameraY;
-				float targetCamZ = _isCrouched ? (CameraForwardOffset + 0.12f) : CameraForwardOffset;
+				float camPitch = CinemachineCameraTarget.transform.localEulerAngles.x;
+				if (camPitch > 180f) camPitch -= 360f;
+				float lookUpFactor = Mathf.Clamp01((-camPitch - 8f) / 57f);
+
+				float baseCamY = _isCrouched ? Mathf.Max(CrouchingCameraY, 1.15f) : StandingCameraY;
+				float baseCamZ = _isCrouched ? (CameraForwardOffset + 0.08f) : CameraForwardOffset;
+				float targetCamY = baseCamY + 0.08f * lookUpFactor;
+				float targetCamZ = Mathf.Lerp(baseCamZ, 0.04f, lookUpFactor);
+
 				Vector3 camPos = CinemachineCameraTarget.transform.localPosition;
-				camPos.y = Mathf.Lerp(camPos.y, targetCamY, Time.deltaTime * 12f);
-				camPos.z = Mathf.Lerp(camPos.z, targetCamZ, Time.deltaTime * 12f);
+				camPos.y = Mathf.Lerp(camPos.y, targetCamY, Time.deltaTime * 16f);
+				camPos.z = Mathf.Lerp(camPos.z, targetCamZ, Time.deltaTime * 16f);
 				CinemachineCameraTarget.transform.localPosition = camPos;
 			}
 		}

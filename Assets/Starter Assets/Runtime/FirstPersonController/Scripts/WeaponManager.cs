@@ -26,6 +26,7 @@ namespace StarterAssets
             public float damage = 32f;
             public bool isPossessed = true;
             public float recoilKick = 0.65f;
+            public float reloadDuration = 2.8f;
 
             [Header("CS 1.6 Spread")]
             public float baseSpread = 0.008f;
@@ -67,6 +68,7 @@ namespace StarterAssets
         private float _currentSpray = 0f;
         private float _sprayRecoveryRate = 0.18f;
         private float _lastShotTime = 0f;
+        private Coroutine _reloadCoroutine;
 
         // C4 Planting & Defusing
         public float PlantProgress { get; private set; }
@@ -107,6 +109,10 @@ namespace StarterAssets
 
             SetupLocalPlayerBodyLayer();
             HideWorldModelForLocalPlayer();
+            if (GetComponent<SoldierWeaponArmIK>() == null)
+            {
+                gameObject.AddComponent<SoldierWeaponArmIK>();
+            }
             FindMuzzles();
             SelectSlot(1);
         }
@@ -167,9 +173,15 @@ namespace StarterAssets
                 foreach (var smr in soldado.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
                     string n = smr.name.ToLower();
-                    if (n.Contains("mask") || n.Contains("eye") || n.Contains("eyelash") || n.Contains("head") || n == "body")
+                    if (n.Contains("mask") || n.Contains("eye") || n.Contains("eyelash") || n.Contains("head"))
                     {
                         smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
+                    }
+                    else if (n == "body")
+                    {
+                        // Body contiene las manos del soldado; SoldierWeaponArmIK filtra el mesh para dejar solo antebrazos y manos.
+                        smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                        smr.enabled = true;
                     }
                     else
                     {
@@ -295,6 +307,11 @@ namespace StarterAssets
             if (!weapons[index].isPossessed) return;
 
             currentWeaponIndex = index;
+            if (_reloadCoroutine != null)
+            {
+                StopCoroutine(_reloadCoroutine);
+                _reloadCoroutine = null;
+            }
             _isReloading = false;
             _currentSpray = 0f;
             PlantProgress = 0f;
@@ -643,7 +660,7 @@ namespace StarterAssets
             var weapon = CurrentWeapon;
             if (weapon == null || weapon.reserveAmmo <= 0 || weapon.currentClipAmmo == weapon.maxClipAmmo || weapon.slotNumber >= 3) return;
 
-            StartCoroutine(ReloadRoutine(weapon));
+            _reloadCoroutine = StartCoroutine(ReloadRoutine(weapon));
         }
 
         private IEnumerator ReloadRoutine(Weapon weapon)
@@ -660,7 +677,7 @@ namespace StarterAssets
                 audioSource.PlayOneShot(reloadSound, 0.8f);
             }
 
-            yield return new WaitForSeconds(2.8f);
+            yield return new WaitForSeconds(weapon.reloadDuration > 0.1f ? weapon.reloadDuration : 2.8f);
 
             int needed = weapon.maxClipAmmo - weapon.currentClipAmmo;
             int toLoad = Mathf.Min(needed, weapon.reserveAmmo);
@@ -668,6 +685,7 @@ namespace StarterAssets
             weapon.reserveAmmo -= toLoad;
 
             _isReloading = false;
+            _reloadCoroutine = null;
         }
 
         private void HandleAiming()
