@@ -126,6 +126,10 @@ namespace StarterAssets
 		private Transform[] _hiddenFirstPersonBones;
 		private Transform _hipsBone;
 		private Vector3 _defaultHipsLocalPos;
+		private Transform _terroristRoot;
+		private Transform _ctRoot;
+		private Vector3 _defaultTerroristHipsPos;
+		private Vector3 _defaultCtHipsPos;
 
 		private void Start()
 		{
@@ -138,53 +142,78 @@ namespace StarterAssets
 			Debug.LogError("Starter Assets package is missing dependencies. Please use Tools/Starter Assets/Reinstall Dependencies to fix it");
 #endif
 
-			// IMPORTANTE: Buscar específicamente el Animator del SOLDADO (no el del arma)
-			// Primero buscamos el child con nombre "SOLDADO OBJ TEXTURAS"
-			var soldadoT = transform.Find("SOLDADO OBJ TEXTURAS");
-			if (soldadoT != null)
+			_terroristRoot = transform.Find("SOLDADO OBJ TEXTURAS");
+			if (_terroristRoot == null)
 			{
-				_animator = soldadoT.GetComponent<Animator>();
-				_hasAnimator = _animator != null;
-				if (_hasAnimator)
-				{
-					_hipsBone = soldadoT.Find("mixamorig:Hips");
-					if (_hipsBone != null) _defaultHipsLocalPos = _hipsBone.localPosition;
-					Debug.Log("[Kereke FPC] Animator del Soldado encontrado correctamente.");
-				}
-				else
-					Debug.LogWarning("[Kereke FPC] SOLDADO OBJ TEXTURAS existe pero NO tiene Animator!");
-			}
-			else
-			{
-				// Fallback: buscar por nombre en todos los hijos
 				foreach (var anim in GetComponentsInChildren<Animator>(true))
 				{
 					if (anim.gameObject.name.ToLower().Contains("soldado"))
 					{
-						_animator = anim;
-						_hasAnimator = true;
-						_hipsBone = anim.transform.Find("mixamorig:Hips");
-						if (_hipsBone != null) _defaultHipsLocalPos = _hipsBone.localPosition;
-						Debug.Log($"[Kereke FPC] Animator del Soldado encontrado en: {anim.gameObject.name}");
+						_terroristRoot = anim.transform;
 						break;
 					}
 				}
 			}
+			_ctRoot = transform.Find("SWAT_Character");
+			if (_terroristRoot != null)
+			{
+				var h = _terroristRoot.Find("mixamorig:Hips");
+				if (h != null) _defaultTerroristHipsPos = h.localPosition;
+			}
+			if (_ctRoot != null)
+			{
+				var h = _ctRoot.Find("swat:Hips");
+				if (h != null) _defaultCtHipsPos = h.localPosition;
+			}
 
-			CacheHiddenFirstPersonBones();
 			AssignAnimationIDs();
-			SetupLocalVisibility();
+			OnTeamChanged(_weaponManager != null ? _weaponManager.playerTeam : PlayerTeam.Terrorist);
 
 			// reset our timeouts on start
 			_jumpTimeoutDelta = JumpTimeout;
 			_fallTimeoutDelta = FallTimeout;
 		}
 
+		public void OnTeamChanged(PlayerTeam team)
+		{
+			bool useCT = (team == PlayerTeam.CounterTerrorist && _ctRoot != null);
+			if (_terroristRoot != null) _terroristRoot.gameObject.SetActive(!useCT);
+			if (_ctRoot != null) _ctRoot.gameObject.SetActive(useCT);
+
+			Transform activeRoot = useCT ? _ctRoot : _terroristRoot;
+			if (activeRoot != null)
+			{
+				activeRoot.localPosition = Vector3.zero;
+				activeRoot.localRotation = Quaternion.identity;
+				_animator = activeRoot.GetComponent<Animator>();
+				_hasAnimator = _animator != null;
+				if (_hasAnimator) _animator.applyRootMotion = false;
+
+				bool isSwat = activeRoot.Find("swat:Hips") != null;
+				_hipsBone = activeRoot.Find(isSwat ? "swat:Hips" : "mixamorig:Hips");
+				_defaultHipsLocalPos = isSwat ? _defaultCtHipsPos : _defaultTerroristHipsPos;
+			}
+			else
+			{
+				_animator = null;
+				_hasAnimator = false;
+				_hipsBone = null;
+			}
+
+			CacheHiddenFirstPersonBones();
+			SetupLocalVisibility();
+		}
+
 		private void CacheHiddenFirstPersonBones()
 		{
-			if (_animator == null) return;
-			// Solo ocultamos cuello y cabeza para usar los brazos reales del soldado con el arma
-			string[] hideBoneNames = { "mixamorig:Neck", "mixamorig:Head" };
+			if (_animator == null)
+			{
+				_hiddenFirstPersonBones = System.Array.Empty<Transform>();
+				return;
+			}
+			// Solo ocultamos cuello y cabeza para usar los brazos reales del personaje con el arma
+			string prefix = _animator.transform.Find("swat:Hips") != null ? "swat:" : "mixamorig:";
+			string[] hideBoneNames = { prefix + "Neck", prefix + "Neck1", prefix + "Head" };
 			var found = new System.Collections.Generic.List<Transform>(hideBoneNames.Length);
 			foreach (var t in _animator.GetComponentsInChildren<Transform>(true))
 			{

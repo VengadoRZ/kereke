@@ -56,7 +56,8 @@ namespace StarterAssets
         private GameObject _currentWeaponObj;
         private ArmChain _leftArm;
         private ArmChain _rightArm;
-        private bool _bodyMeshFiltered;
+        private string _bonePrefix = "mixamorig:";
+        private readonly HashSet<SkinnedMeshRenderer> _filteredRenderers = new HashSet<SkinnedMeshRenderer>();
         private int _weaponSlot = 1;
         private float _knifeGripWeight = 1f;
         private float _rifleReloadLift = 0f;
@@ -72,29 +73,7 @@ namespace StarterAssets
             var mainCam = GetComponentInChildren<Camera>(true);
             if (mainCam != null) _cameraTransform = mainCam.transform;
 
-            _soldadoRoot = transform.Find("SOLDADO OBJ TEXTURAS");
-            if (_soldadoRoot == null)
-            {
-                foreach (var anim in GetComponentsInChildren<Animator>(true))
-                {
-                    if (anim.gameObject.name.ToLower().Contains("soldado"))
-                    {
-                        _soldadoRoot = anim.transform;
-                        break;
-                    }
-                }
-            }
-
-            if (_soldadoRoot != null)
-            {
-                _soldierAnimator = _soldadoRoot.GetComponent<Animator>();
-                _spine = _soldadoRoot.Find("mixamorig:Hips/mixamorig:Spine");
-                if (_spine != null) _spine1 = _spine.Find("mixamorig:Spine1");
-                if (_spine1 != null) _spine2 = _spine1.Find("mixamorig:Spine2");
-                FilterSoldierBodyMeshToHandsOnly();
-            }
-
-            RefreshWeaponBindings();
+            RefreshCharacterSkin();
             if (_currentWeaponObj != null && _currentWeaponObj.transform.parent != null)
             {
                 _weaponHolder = _currentWeaponObj.transform.parent;
@@ -102,8 +81,50 @@ namespace StarterAssets
             }
         }
 
+        public void RefreshCharacterSkin()
+        {
+            Transform candidate = null;
+            var swat = transform.Find("SWAT_Character");
+            var sol = transform.Find("SOLDADO OBJ TEXTURAS");
+            if (swat != null && swat.gameObject.activeInHierarchy) candidate = swat;
+            else if (sol != null && sol.gameObject.activeInHierarchy) candidate = sol;
+            else
+            {
+                foreach (var anim in GetComponentsInChildren<Animator>(true))
+                {
+                    string n = anim.gameObject.name.ToLower();
+                    if ((n.Contains("soldado") || n.Contains("swat")) && anim.gameObject.activeInHierarchy)
+                    {
+                        candidate = anim.transform;
+                        break;
+                    }
+                }
+            }
+            if (candidate == null) candidate = sol ?? swat;
+
+            _soldadoRoot = candidate;
+            _spine = _spine1 = _spine2 = null;
+            _soldierAnimator = null;
+            if (_soldadoRoot != null)
+            {
+                _bonePrefix = _soldadoRoot.Find("swat:Hips") != null ? "swat:" : "mixamorig:";
+                _soldierAnimator = _soldadoRoot.GetComponent<Animator>();
+                _spine = _soldadoRoot.Find($"{_bonePrefix}Hips/{_bonePrefix}Spine");
+                if (_spine != null) _spine1 = _spine.Find($"{_bonePrefix}Spine1");
+                if (_spine1 != null) _spine2 = _spine1.Find($"{_bonePrefix}Spine2");
+                FilterSoldierBodyMeshToHandsOnly();
+            }
+
+            RefreshWeaponBindings();
+        }
+
         private void LateUpdate()
         {
+            if (_soldadoRoot == null || !_soldadoRoot.gameObject.activeInHierarchy)
+            {
+                RefreshCharacterSkin();
+            }
+
             GameObject activeWeapon = (_weaponManager != null && _weaponManager.CurrentWeapon != null)
                 ? _weaponManager.CurrentWeapon.weaponObject
                 : null;
@@ -291,13 +312,14 @@ namespace StarterAssets
         /// </summary>
         private void FilterSoldierBodyMeshToHandsOnly()
         {
-            if (_bodyMeshFiltered || _soldadoRoot == null) return;
+            if (_soldadoRoot == null) return;
 
-            var bodyTr = _soldadoRoot.Find("Body");
+            bool isSwat = _bonePrefix == "swat:";
+            var bodyTr = isSwat ? FindChildRecursive(_soldadoRoot, "Soldier_body") : _soldadoRoot.Find("Body");
             if (bodyTr == null) return;
 
             var smr = bodyTr.GetComponent<SkinnedMeshRenderer>();
-            if (smr == null || smr.sharedMesh == null) return;
+            if (smr == null || smr.sharedMesh == null || _filteredRenderers.Contains(smr)) return;
 
             Mesh src = smr.sharedMesh;
             Transform[] bones = smr.bones;
@@ -309,9 +331,14 @@ namespace StarterAssets
             {
                 if (bones[i] == null) continue;
                 string n = bones[i].name;
-                if (n.Contains("ForeArm") || n.Contains("Hand"))
+                if (isSwat)
                 {
-                    allowedBone[i] = true;
+                    // En SWAT, Soldier_body es todo el uniforme; solo quitamos cuello/cabeza para despejar la camara
+                    allowedBone[i] = !(n.Contains("Neck") || n.Contains("Head"));
+                }
+                else
+                {
+                    allowedBone[i] = n.Contains("ForeArm") || n.Contains("Hand");
                 }
             }
 
@@ -319,16 +346,28 @@ namespace StarterAssets
             for (int v = 0; v < weights.Length; v++)
             {
                 BoneWeight bw = weights[v];
-                float handWeight = 0f;
-                if (bw.boneIndex0 >= 0 && bw.boneIndex0 < allowedBone.Length && allowedBone[bw.boneIndex0]) handWeight += bw.weight0;
-                if (bw.boneIndex1 >= 0 && bw.boneIndex1 < allowedBone.Length && allowedBone[bw.boneIndex1]) handWeight += bw.weight1;
-                if (bw.boneIndex2 >= 0 && bw.boneIndex2 < allowedBone.Length && allowedBone[bw.boneIndex2]) handWeight += bw.weight2;
-                if (bw.boneIndex3 >= 0 && bw.boneIndex3 < allowedBone.Length && allowedBone[bw.boneIndex3]) handWeight += bw.weight3;
-                vertexAllowed[v] = handWeight >= 0.5f;
+                if (isSwat)
+                {
+                    float neckHeadWeight = 0f;
+                    if (bw.boneIndex0 >= 0 && bw.boneIndex0 < allowedBone.Length && !allowedBone[bw.boneIndex0]) neckHeadWeight += bw.weight0;
+                    if (bw.boneIndex1 >= 0 && bw.boneIndex1 < allowedBone.Length && !allowedBone[bw.boneIndex1]) neckHeadWeight += bw.weight1;
+                    if (bw.boneIndex2 >= 0 && bw.boneIndex2 < allowedBone.Length && !allowedBone[bw.boneIndex2]) neckHeadWeight += bw.weight2;
+                    if (bw.boneIndex3 >= 0 && bw.boneIndex3 < allowedBone.Length && !allowedBone[bw.boneIndex3]) neckHeadWeight += bw.weight3;
+                    vertexAllowed[v] = neckHeadWeight < 0.45f;
+                }
+                else
+                {
+                    float handWeight = 0f;
+                    if (bw.boneIndex0 >= 0 && bw.boneIndex0 < allowedBone.Length && allowedBone[bw.boneIndex0]) handWeight += bw.weight0;
+                    if (bw.boneIndex1 >= 0 && bw.boneIndex1 < allowedBone.Length && allowedBone[bw.boneIndex1]) handWeight += bw.weight1;
+                    if (bw.boneIndex2 >= 0 && bw.boneIndex2 < allowedBone.Length && allowedBone[bw.boneIndex2]) handWeight += bw.weight2;
+                    if (bw.boneIndex3 >= 0 && bw.boneIndex3 < allowedBone.Length && allowedBone[bw.boneIndex3]) handWeight += bw.weight3;
+                    vertexAllowed[v] = handWeight >= 0.5f;
+                }
             }
 
             Mesh filtered = Instantiate(src);
-            filtered.name = src.name + "_HandsOnly";
+            filtered.name = src.name + "_FPSFiltered";
             for (int s = 0; s < src.subMeshCount; s++)
             {
                 int[] tris = src.GetTriangles(s);
@@ -352,7 +391,7 @@ namespace StarterAssets
             smr.sharedMesh = filtered;
             smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             smr.enabled = true;
-            _bodyMeshFiltered = true;
+            _filteredRenderers.Add(smr);
         }
 
         private void RefreshWeaponBindings()
@@ -391,13 +430,13 @@ namespace StarterAssets
         private ArmChain BuildArmChain(bool isLeft)
         {
             string side = isLeft ? "Left" : "Right";
-            string sShoulderPath = $"mixamorig:Hips/mixamorig:Spine/mixamorig:Spine1/mixamorig:Spine2/mixamorig:{side}Shoulder";
+            string sShoulderPath = $"{_bonePrefix}Hips/{_bonePrefix}Spine/{_bonePrefix}Spine1/{_bonePrefix}Spine2/{_bonePrefix}{side}Shoulder";
 
             Transform sShoulder = _soldadoRoot.Find(sShoulderPath);
-            Transform sUpper = sShoulder != null ? sShoulder.Find($"mixamorig:{side}Arm") : null;
+            Transform sUpper = sShoulder != null ? sShoulder.Find($"{_bonePrefix}{side}Arm") : null;
             if (sUpper == null) return null;
-            Transform sLower = sUpper.Find($"mixamorig:{side}ForeArm");
-            Transform sHand = sLower != null ? sLower.Find($"mixamorig:{side}Hand") : null;
+            Transform sLower = sUpper.Find($"{_bonePrefix}{side}ForeArm");
+            Transform sHand = sLower != null ? sLower.Find($"{_bonePrefix}{side}Hand") : null;
             if (sLower == null || sHand == null) return null;
 
             if (_weaponSlot == 4)
@@ -416,12 +455,12 @@ namespace StarterAssets
                     targetUpper = c4Main,
                     targetLower = c4Main,
                     targetHand = c4Hand,
-                    sIdx1 = FindChildRecursive(sHand, $"mixamorig:{side}HandIndex1"),
-                    sPnk1 = FindChildRecursive(sHand, $"mixamorig:{side}HandPinky1"),
-                    sMid1 = FindChildRecursive(sHand, $"mixamorig:{side}HandMiddle1")
+                    sIdx1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandIndex1"),
+                    sPnk1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandPinky1"),
+                    sMid1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandMiddle1")
                 };
 
-                if (TryComputeHandFrame(sHand, $"mixamorig:{side}Hand", string.Empty, out Quaternion sC4Frame))
+                if (TryComputeHandFrame(sHand, $"{_bonePrefix}{side}Hand", string.Empty, out Quaternion sC4Frame))
                 {
                     c4Chain.soldierHandLocalFrame = Quaternion.Inverse(sHand.rotation) * sC4Frame;
                     c4Chain.hasHandFrame = true;
@@ -432,8 +471,8 @@ namespace StarterAssets
                 {
                     for (int seg = 1; seg <= 3; seg++)
                     {
-                        string sBoneName = $"mixamorig:{side}Hand{fname}{seg}";
-                        string sNextName = seg < 3 ? $"mixamorig:{side}Hand{fname}{seg + 1}" : $"mixamorig:{side}Hand{fname}4";
+                        string sBoneName = $"{_bonePrefix}{side}Hand{fname}{seg}";
+                        string sNextName = seg < 3 ? $"{_bonePrefix}{side}Hand{fname}{seg + 1}" : $"{_bonePrefix}{side}Hand{fname}4";
                         Transform sb = FindChildRecursive(sHand, sBoneName);
                         Transform sc = sb != null ? FindChildRecursive(sb, sNextName) : null;
                         if (sb != null && sc != null)
@@ -493,13 +532,13 @@ namespace StarterAssets
                 targetUpper = wUpper,
                 targetLower = wLower,
                 targetHand = wHand,
-                sIdx1 = FindChildRecursive(sHand, $"mixamorig:{side}HandIndex1"),
-                sPnk1 = FindChildRecursive(sHand, $"mixamorig:{side}HandPinky1"),
-                sMid1 = FindChildRecursive(sHand, $"mixamorig:{side}HandMiddle1"),
+                sIdx1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandIndex1"),
+                sPnk1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandPinky1"),
+                sMid1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandMiddle1"),
                 wMid1 = FindChildRecursive(wHand, $"{wFingerPrefix}Middle1{wFingerSuffix}")
             };
 
-            if (TryComputeHandFrame(sHand, $"mixamorig:{side}Hand", string.Empty, out Quaternion sWorldFrame) &&
+            if (TryComputeHandFrame(sHand, $"{_bonePrefix}{side}Hand", string.Empty, out Quaternion sWorldFrame) &&
                 TryComputeHandFrame(wHand, wFingerPrefix, wFingerSuffix, out Quaternion wWorldFrame))
             {
                 chain.soldierHandLocalFrame = Quaternion.Inverse(sHand.rotation) * sWorldFrame;
@@ -512,8 +551,8 @@ namespace StarterAssets
             {
                 for (int seg = 1; seg <= 3; seg++)
                 {
-                    string sBoneName = $"mixamorig:{side}Hand{fname}{seg}";
-                    string sNextName = seg < 3 ? $"mixamorig:{side}Hand{fname}{seg + 1}" : $"mixamorig:{side}Hand{fname}4";
+                    string sBoneName = $"{_bonePrefix}{side}Hand{fname}{seg}";
+                    string sNextName = seg < 3 ? $"{_bonePrefix}{side}Hand{fname}{seg + 1}" : $"{_bonePrefix}{side}Hand{fname}4";
                     string wBoneName = $"{wFingerPrefix}{fname}{seg}{wFingerSuffix}";
                     string wNextName = $"{wFingerPrefix}{fname}{seg + 1}{wFingerSuffix}";
 
@@ -948,7 +987,27 @@ namespace StarterAssets
 
             float sideSign = chain.isLeft ? -1f : 1f;
             string bName = fp.soldierBone.name;
+            bool isSwatRig = bName.StartsWith("swat:");
             float fingerSpread = fp.isIndex ? 3f : (bName.Contains("Middle") ? 0f : (bName.Contains("Ring") ? -2f : -5f));
+
+            if (isSwatRig)
+            {
+                // En SWAT, LeftHand apunta en -X (palma -Y) y RightHand en +X (palma -Y)
+                float curlSign = chain.isLeft ? 1f : -1f;
+                if (fp.isThumb)
+                {
+                    if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(12f, 14f * sideSign, 14f * curlSign);
+                    else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 12f * curlSign);
+                    else fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 10f * curlSign);
+                }
+                else
+                {
+                    float curlZ = fp.segment == 1 ? 18f : (fp.segment == 2 ? 46f : 34f);
+                    float spreadY = fp.segment == 1 ? (fingerSpread * sideSign) : 0f;
+                    fp.soldierBone.localRotation = Quaternion.Euler(0f, spreadY, curlZ * curlSign);
+                }
+                return;
+            }
 
             // Pose anatomica fija y simetrica a dos manos sin animacion de tecleo sobre las teclas
             if (fp.isThumb)

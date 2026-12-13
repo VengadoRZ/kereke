@@ -126,6 +126,7 @@ namespace StarterAssets
             }
             FindMuzzles();
             SelectSlot(1);
+            SetTeam(playerTeam);
         }
 
         /// <summary>
@@ -169,40 +170,31 @@ namespace StarterAssets
 
         private void HideWorldModelForLocalPlayer()
         {
-            var soldado = transform.Find("SOLDADO OBJ TEXTURAS");
-            if (soldado != null)
+            ApplyCharacterLocalVisibility(transform.Find("SOLDADO OBJ TEXTURAS"));
+            ApplyCharacterLocalVisibility(transform.Find("SWAT_Character"));
+        }
+
+        private void ApplyCharacterLocalVisibility(Transform charRoot)
+        {
+            if (charRoot == null) return;
+            charRoot.localPosition = Vector3.zero;
+            charRoot.localRotation = Quaternion.identity;
+
+            var anim = charRoot.GetComponent<Animator>();
+            if (anim != null) anim.applyRootMotion = false;
+
+            foreach (var smr in charRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                soldado.localPosition = Vector3.zero;
-                soldado.localRotation = Quaternion.identity;
-
-                var anim = soldado.GetComponent<Animator>();
-                if (anim != null) anim.applyRootMotion = false;
-
-                // En primera persona queremos ver el torso, pantalones y botas al mirar hacia abajo,
-                // pero la cabeza, ojos, máscara y la piel desnuda del cuello/cuerpo ("Body") deben ocultarse
-                // para que no se vea el cráter o hueco del cuello cortado.
-                foreach (var smr in soldado.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                string n = smr.name.ToLower();
+                if (n.Contains("mask") || n.Contains("eye") || n.Contains("eyelash") || n.Contains("head"))
                 {
-                    string n = smr.name.ToLower();
-                    if (n.Contains("mask") || n.Contains("eye") || n.Contains("eyelash") || n.Contains("head"))
-                    {
-                        smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
-                    }
-                    else if (n == "body")
-                    {
-                        // Body contiene las manos del soldado; SoldierWeaponArmIK filtra el mesh para dejar solo antebrazos y manos.
-                        smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-                        smr.enabled = true;
-                    }
-                    else
-                    {
-                        // Tops (chaleco/camisa táctica), Bottoms (pantalones), Shoes (botas) visibles en primera persona
-                        smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-                        smr.enabled = true;
-                    }
+                    smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
                 }
-
-                Debug.Log("[Kereke] Soldado configurado: Cabeza y Body en ShadowsOnly; Tops, Bottoms y Shoes visibles.");
+                else
+                {
+                    smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                    smr.enabled = true;
+                }
             }
         }
 
@@ -966,6 +958,9 @@ namespace StarterAssets
             {
                 SelectSlot(1);
             }
+            if (_fpc != null) _fpc.OnTeamChanged(newTeam);
+            var armIk = GetComponent<SoldierWeaponArmIK>();
+            if (armIk != null) armIk.RefreshCharacterSkin();
             Debug.Log($"[Kereke] Rol cambiado a: {(newTeam == PlayerTeam.Terrorist ? "TERRORISTA" : "POLICÍA (CT)")}");
         }
 
