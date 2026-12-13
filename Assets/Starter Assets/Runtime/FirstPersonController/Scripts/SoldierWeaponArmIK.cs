@@ -384,7 +384,8 @@ namespace StarterAssets
             _rightArm = BuildArmChain(false);
             _weaponMainBone = FindChildRecursive(_currentWeaponObj.transform, "Main_j")
                 ?? FindChildRecursive(_currentWeaponObj.transform, "main_j")
-                ?? FindChildRecursive(_currentWeaponObj.transform, "Navaja");
+                ?? FindChildRecursive(_currentWeaponObj.transform, "Navaja")
+                ?? FindChildRecursive(_currentWeaponObj.transform, "C4_Main");
         }
 
         private ArmChain BuildArmChain(bool isLeft)
@@ -397,6 +398,61 @@ namespace StarterAssets
             if (sUpper == null) return null;
             Transform sLower = sUpper.Find($"mixamorig:{side}ForeArm");
             Transform sHand = sLower != null ? sLower.Find($"mixamorig:{side}Hand") : null;
+            if (sLower == null || sHand == null) return null;
+
+            if (_weaponSlot == 4)
+            {
+                Transform c4Main = FindChildRecursive(_currentWeaponObj.transform, "C4_Main");
+                Transform c4Hand = FindChildRecursive(_currentWeaponObj.transform, isLeft ? "C4_LeftHand" : "C4_RightHand");
+                if (c4Main == null || c4Hand == null) return null;
+
+                var c4Chain = new ArmChain
+                {
+                    isLeft = isLeft,
+                    shoulder = sShoulder,
+                    upper = sUpper,
+                    lower = sLower,
+                    hand = sHand,
+                    targetUpper = c4Main,
+                    targetLower = c4Main,
+                    targetHand = c4Hand,
+                    sIdx1 = FindChildRecursive(sHand, $"mixamorig:{side}HandIndex1"),
+                    sPnk1 = FindChildRecursive(sHand, $"mixamorig:{side}HandPinky1"),
+                    sMid1 = FindChildRecursive(sHand, $"mixamorig:{side}HandMiddle1")
+                };
+
+                if (TryComputeHandFrame(sHand, $"mixamorig:{side}Hand", string.Empty, out Quaternion sC4Frame))
+                {
+                    c4Chain.soldierHandLocalFrame = Quaternion.Inverse(sHand.rotation) * sC4Frame;
+                    c4Chain.hasHandFrame = true;
+                }
+
+                string[] c4Fingers = { "Index", "Middle", "Ring", "Pinky", "Thumb" };
+                foreach (string fname in c4Fingers)
+                {
+                    for (int seg = 1; seg <= 3; seg++)
+                    {
+                        string sBoneName = $"mixamorig:{side}Hand{fname}{seg}";
+                        string sNextName = seg < 3 ? $"mixamorig:{side}Hand{fname}{seg + 1}" : $"mixamorig:{side}Hand{fname}4";
+                        Transform sb = FindChildRecursive(sHand, sBoneName);
+                        Transform sc = sb != null ? FindChildRecursive(sb, sNextName) : null;
+                        if (sb != null && sc != null)
+                        {
+                            c4Chain.fingers.Add(new FingerPair
+                            {
+                                soldierBone = sb,
+                                soldierChild = sc,
+                                weaponBone = null,
+                                weaponChild = null,
+                                segment = seg,
+                                isThumb = (fname == "Thumb"),
+                                isIndex = (fname == "Index")
+                            });
+                        }
+                    }
+                }
+                return c4Chain;
+            }
 
             Transform wUpper = FindChildRecursive(_currentWeaponObj.transform, $"{side}Arm")
                 ?? FindChildRecursive(_currentWeaponObj.transform, $"{side}Arm1")
@@ -533,6 +589,7 @@ namespace StarterAssets
 
             bool isRifle = (weaponSlot == 1);
             bool isPistol = (weaponSlot == 2);
+            bool isC4 = (weaponSlot == 4 && weaponMain != null);
 
             Vector3 targetPos = chain.targetHand.position;
             bool leftHandHoldingHandguard = false;
@@ -600,6 +657,11 @@ namespace StarterAssets
                         Vector3 wPalmOut = (wPalmFrame * Vector3.up).normalized;
                         targetPos -= wPalmOut * (0.014f * knifeGripWeight);
                     }
+                }
+                else if (isC4)
+                {
+                    Vector3 c4Inward = chain.isLeft ? weaponMain.right : -weaponMain.right;
+                    targetPos -= c4Inward * 0.014f;
                 }
             }
 
@@ -725,11 +787,18 @@ namespace StarterAssets
                 chain.lower.rotation = Quaternion.FromToRotation(curLowerDir, desiredLowerDir) * chain.lower.rotation;
             }
 
-            // Orientar mano del soldado igual que la mano del viewmodel
+            // Orientar mano del soldado igual que la mano del viewmodel (o sujecion lateral a dos manos para C4)
             Quaternion desiredHandRot = chain.hasHandFrame
                 ? chain.targetHand.rotation * chain.weaponHandLocalFrame * Quaternion.Inverse(chain.soldierHandLocalFrame)
                 : chain.targetHand.rotation;
-            if (weaponSlot == 3 && !chain.isLeft && chain.hasHandFrame && knifeGripWeight > 0.001f)
+            if (isC4 && chain.hasHandFrame)
+            {
+                Vector3 gripInward = chain.isLeft ? weaponMain.right : -weaponMain.right;
+                Vector3 gripFwd = (-weaponMain.up * 0.94f + weaponMain.forward * 0.34f).normalized;
+                Vector3 frameUp = chain.isLeft ? -gripInward : gripInward;
+                desiredHandRot = Quaternion.LookRotation(gripFwd, frameUp) * Quaternion.Inverse(chain.soldierHandLocalFrame);
+            }
+            else if (weaponSlot == 3 && !chain.isLeft && chain.hasHandFrame && knifeGripWeight > 0.001f)
             {
                 Vector3 gripAxis = (chain.targetHand.rotation * chain.weaponHandLocalFrame * Vector3.forward).normalized;
                 desiredHandRot = Quaternion.AngleAxis(-5f * knifeGripWeight, gripAxis) * desiredHandRot;
@@ -765,6 +834,13 @@ namespace StarterAssets
             for (int i = 0; i < chain.fingers.Count; i++)
             {
                 var fp = chain.fingers[i];
+                if (isC4 && chain.hasHandFrame)
+                {
+                    AlignC4Finger(fp, chain);
+                    ProjectPhalanxOutsideC4(fp, chain.isLeft, weaponMain);
+                    continue;
+                }
+                if (fp.weaponBone == null || fp.weaponChild == null) continue;
                 Vector3 sDir = fp.soldierChild.position - fp.soldierBone.position;
                 Vector3 wDir = fp.weaponChild.position - fp.weaponBone.position;
                 if (sDir.sqrMagnitude > 1e-8f && wDir.sqrMagnitude > 1e-8f)
@@ -863,6 +939,70 @@ namespace StarterAssets
                         AlignButterflyKnifeFinger(fp, chain, knifeGripWeight);
                     }
                 }
+            }
+        }
+
+        private static void AlignC4Finger(FingerPair fp, ArmChain chain)
+        {
+            if (fp.soldierBone == null) return;
+
+            float sideSign = chain.isLeft ? -1f : 1f;
+            string bName = fp.soldierBone.name;
+            float fingerSpread = fp.isIndex ? 3f : (bName.Contains("Middle") ? 0f : (bName.Contains("Ring") ? -2f : -5f));
+
+            // Pose anatomica fija y simetrica a dos manos sin animacion de tecleo sobre las teclas
+            if (fp.isThumb)
+            {
+                if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(12f, 6f * sideSign, 16f * sideSign);
+                else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(12f, 0f, 0f);
+                else fp.soldierBone.localRotation = Quaternion.Euler(10f, 0f, 0f);
+            }
+            else
+            {
+                float curlX = fp.segment == 1 ? 18f : (fp.segment == 2 ? 46f : 34f);
+                float spreadZ = fp.segment == 1 ? (fingerSpread * -sideSign) : 0f;
+                fp.soldierBone.localRotation = Quaternion.Euler(curlX, 0f, spreadZ);
+            }
+        }
+
+        private static void ProjectPhalanxOutsideC4(FingerPair fp, bool isLeft, Transform weaponMain)
+        {
+            if (weaponMain == null || fp.soldierBone == null || fp.soldierChild == null) return;
+
+            // Barrera suave unicamente si alguna falange llega a invadir el bloque de C4
+            const float hx = 0.098f;
+            const float hyBack = -0.044f;
+            const float hyFront = 0.047f;
+            const float hzMin = -0.142f;
+            const float hzMax = 0.130f;
+
+            Vector3 p = weaponMain.InverseTransformPoint(fp.soldierChild.position);
+            if (Mathf.Abs(p.x) >= hx || p.y <= hyBack || p.y >= hyFront || p.z <= hzMin || p.z >= hzMax)
+                return;
+
+            float sideSign = isLeft ? -1f : 1f;
+            float sideEdgeX = sideSign * (hx + 0.002f);
+
+            if (fp.isThumb)
+            {
+                float dxSide = Mathf.Abs(sideEdgeX - p.x);
+                float dyFront = hyFront - p.y;
+                if (dyFront <= dxSide + 0.004f) p.y = hyFront;
+                else p.x = sideEdgeX;
+            }
+            else
+            {
+                float dxSide = Mathf.Abs(sideEdgeX - p.x);
+                float dyBack = p.y - hyBack;
+                if (dyBack <= dxSide + 0.003f) p.y = hyBack;
+                else p.x = sideEdgeX;
+            }
+
+            Vector3 curDir = (fp.soldierChild.position - fp.soldierBone.position).normalized;
+            Vector3 fixedDir = (weaponMain.TransformPoint(p) - fp.soldierBone.position).normalized;
+            if (curDir.sqrMagnitude > 1e-6f && fixedDir.sqrMagnitude > 1e-6f)
+            {
+                fp.soldierBone.rotation = Quaternion.FromToRotation(curDir, fixedDir) * fp.soldierBone.rotation;
             }
         }
 

@@ -7,6 +7,12 @@ using UnityEngine.InputSystem;
 
 namespace StarterAssets
 {
+    public enum PlayerTeam
+    {
+        Terrorist,
+        CounterTerrorist
+    }
+
     public class WeaponManager : MonoBehaviour
     {
         [System.Serializable]
@@ -40,9 +46,13 @@ namespace StarterAssets
         public List<Weapon> weapons = new List<Weapon>();
         public int currentWeaponIndex = 0;
 
+        [Header("Team / Role")]
+        public PlayerTeam playerTeam = PlayerTeam.Terrorist;
+
         [Header("Player Stats")]
         public float health = 100f;
         public float armor = 100f; // Chaleco
+        public bool IsDead { get; private set; }
 
         [Header("Default Audio")]
         public AudioSource audioSource;
@@ -65,6 +75,7 @@ namespace StarterAssets
         private float _nextFireTime = 0f;
         private bool _isReloading = false;
         private bool _isAiming = false;
+        private bool _c4PlantEndTriggered = false;
         private float _currentSpray = 0f;
         private float _sprayRecoveryRate = 0.18f;
         private float _lastShotTime = 0f;
@@ -197,6 +208,8 @@ namespace StarterAssets
 
         private void Update()
         {
+            if (IsDead) return;
+
             CalculateSpread();
             HandleWeaponInput();
             HandleAiming();
@@ -255,6 +268,10 @@ namespace StarterAssets
                 else if (Keyboard.current.digit2Key.wasPressedThisFrame || Keyboard.current.numpad2Key.wasPressedThisFrame) SelectSlot(2);
                 else if (Keyboard.current.digit3Key.wasPressedThisFrame || Keyboard.current.numpad3Key.wasPressedThisFrame) SelectSlot(3);
                 else if (Keyboard.current.digit4Key.wasPressedThisFrame || Keyboard.current.numpad4Key.wasPressedThisFrame) SelectSlot(4);
+                else if (Keyboard.current.mKey.wasPressedThisFrame)
+                {
+                    SetTeam(playerTeam == PlayerTeam.Terrorist ? PlayerTeam.CounterTerrorist : PlayerTeam.Terrorist);
+                }
 
                 if (Mouse.current != null)
                 {
@@ -268,6 +285,10 @@ namespace StarterAssets
             else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) SelectSlot(2);
             else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) SelectSlot(3);
             else if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.Keypad4)) SelectSlot(4);
+            else if (Input.GetKeyDown(KeyCode.M))
+            {
+                SetTeam(playerTeam == PlayerTeam.Terrorist ? PlayerTeam.CounterTerrorist : PlayerTeam.Terrorist);
+            }
 
             float scroll = Input.GetAxis("Mouse ScrollWheel");
             if (scroll > 0.05f) CycleWeapon(-1);
@@ -277,6 +298,7 @@ namespace StarterAssets
 
         public void SelectSlot(int slotNumber)
         {
+            if (IsDead) return;
             for (int i = 0; i < weapons.Count; i++)
             {
                 if (weapons[i].slotNumber == slotNumber)
@@ -289,7 +311,7 @@ namespace StarterAssets
 
         public void CycleWeapon(int direction)
         {
-            if (weapons.Count == 0) return;
+            if (IsDead || weapons.Count == 0) return;
             int newIndex = currentWeaponIndex;
             for (int i = 0; i < weapons.Count; i++)
             {
@@ -304,6 +326,7 @@ namespace StarterAssets
 
         public void SelectWeapon(int index)
         {
+            if (IsDead) return;
             if (index < 0 || index >= weapons.Count) return;
             if (!weapons[index].isPossessed) return;
 
@@ -328,9 +351,18 @@ namespace StarterAssets
 
                 if (isCurrent && weapons[i].weaponAnimator != null)
                 {
+                    if (HasAnimatorParameter(weapons[i].weaponAnimator, "IsPlanting", AnimatorControllerParameterType.Bool))
+                    {
+                        weapons[i].weaponAnimator.SetBool("IsPlanting", false);
+                    }
+                    if (HasAnimatorParameter(weapons[i].weaponAnimator, "PlantEnd", AnimatorControllerParameterType.Trigger))
+                    {
+                        weapons[i].weaponAnimator.ResetTrigger("PlantEnd");
+                    }
                     weapons[i].weaponAnimator.SetTrigger("Draw");
                 }
             }
+            _c4PlantEndTriggered = false;
 
             if (drawSound != null && audioSource != null)
             {
@@ -391,9 +423,24 @@ namespace StarterAssets
             holdingPlant = Input.GetMouseButton(0);
 #endif
 
+            Animator anim = c4 != null ? c4.weaponAnimator : null;
+            bool hasPlantBool = HasAnimatorParameter(anim, "IsPlanting", AnimatorControllerParameterType.Bool);
+            bool hasPlantEnd = HasAnimatorParameter(anim, "PlantEnd", AnimatorControllerParameterType.Trigger);
+
             if (holdingPlant)
             {
+                if (anim != null && HasAnimatorParameter(anim, "Inspect", AnimatorControllerParameterType.Trigger))
+                {
+                    anim.ResetTrigger("Inspect");
+                }
+                if (hasPlantBool) anim.SetBool("IsPlanting", true);
+
                 PlantProgress += Time.deltaTime / 3.0f; // 3 seconds to plant
+                if (hasPlantEnd && !_c4PlantEndTriggered && PlantProgress >= 0.83f)
+                {
+                    _c4PlantEndTriggered = true;
+                    anim.SetTrigger("PlantEnd");
+                }
                 if (PlantProgress >= 1f)
                 {
                     CompletePlanting(c4);
@@ -401,6 +448,8 @@ namespace StarterAssets
             }
             else
             {
+                _c4PlantEndTriggered = false;
+                if (hasPlantBool) anim.SetBool("IsPlanting", false);
                 PlantProgress = Mathf.Max(0f, PlantProgress - Time.deltaTime * 2f);
             }
         }
@@ -408,24 +457,43 @@ namespace StarterAssets
         private void CompletePlanting(Weapon c4)
         {
             PlantProgress = 0f;
-            c4.isPossessed = false;
+            _c4PlantEndTriggered = false;
+            if (c4 != null && c4.weaponAnimator != null &&
+                HasAnimatorParameter(c4.weaponAnimator, "IsPlanting", AnimatorControllerParameterType.Bool))
+            {
+                c4.weaponAnimator.SetBool("IsPlanting", false);
+            }
+            if (c4 != null) c4.isPossessed = false;
 
-            // Spawn planted C4 bomb on ground
-            Vector3 plantPos = transform.position + transform.forward * 0.5f;
-            plantPos.y = transform.position.y; // ground level
+            // Calcular punto seguro de plantado: sobre cajas/objetos si el jugador apunta arriba de ellos,
+            // o sobre la superficie libre frente al jugador evitando siempre quedar incrustada dentro de colliders.
+            ResolveC4PlantTransform(out Vector3 plantPos, out Quaternion plantRot);
 
-            var bombObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            bombObj.name = "Planted_C4";
-            bombObj.transform.position = plantPos;
-            bombObj.transform.localScale = new Vector3(0.35f, 0.15f, 0.25f);
-            var bCol = bombObj.GetComponent<Collider>();
-            if (bCol != null) bCol.isTrigger = false;
+            GameObject bombObj;
+            if (c4WorldPrefab != null)
+            {
+                bombObj = Instantiate(c4WorldPrefab, plantPos, plantRot);
+                bombObj.name = "Planted_C4";
+            }
+            else
+            {
+                bombObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                bombObj.name = "Planted_C4";
+                bombObj.transform.SetPositionAndRotation(plantPos, plantRot);
+                bombObj.transform.localScale = new Vector3(0.35f, 0.15f, 0.25f);
+                var bCol = bombObj.GetComponent<Collider>();
+                if (bCol != null) bCol.isTrigger = false;
+                var bMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+                bMat.color = new Color(0.7f, 0.2f, 0.15f);
+                bombObj.GetComponent<Renderer>().sharedMaterial = bMat;
+            }
 
-            var bMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
-            bMat.color = new Color(0.7f, 0.2f, 0.15f);
-            bombObj.GetComponent<Renderer>().sharedMaterial = bMat;
+            if (bombObj.GetComponent<C4Bomb>() == null)
+            {
+                bombObj.AddComponent<C4Bomb>();
+            }
 
-            bombObj.AddComponent<C4Bomb>();
+            DepenetratePlantedC4(bombObj);
 
             Debug.Log("[Kereke] ¡BOMBA PLANTADA! CUENTA REGRESIVA DE 45 SEGUNDOS.");
 
@@ -433,8 +501,160 @@ namespace StarterAssets
             SelectSlot(1);
         }
 
+        private bool TryRaycastIgnoringPlayer(Vector3 origin, Vector3 dir, float maxDist, out RaycastHit bestHit, Transform extraIgnore = null)
+        {
+            bestHit = default;
+            var hits = Physics.RaycastAll(origin, dir, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            float minD = float.MaxValue;
+            bool found = false;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var col = hits[i].collider;
+                if (col == null || col.transform.IsChildOf(transform)) continue;
+                if (extraIgnore != null && col.transform.IsChildOf(extraIgnore)) continue;
+                if (hits[i].distance < minD)
+                {
+                    minD = hits[i].distance;
+                    bestHit = hits[i];
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private bool TrySphereCastIgnoringPlayer(Vector3 origin, float radius, Vector3 dir, float maxDist, out RaycastHit bestHit)
+        {
+            bestHit = default;
+            var hits = Physics.SphereCastAll(origin, radius, dir, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            float minD = float.MaxValue;
+            bool found = false;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                if (hits[i].collider == null || hits[i].collider.transform.IsChildOf(transform)) continue;
+                if (hits[i].distance < minD)
+                {
+                    minD = hits[i].distance;
+                    bestHit = hits[i];
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private void ResolveC4PlantTransform(out Vector3 plantPos, out Quaternion plantRot)
+        {
+            Vector3 flatFwd = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+            if (flatFwd.sqrMagnitude < 1e-4f) flatFwd = Vector3.forward;
+            flatFwd.Normalize();
+            plantRot = Quaternion.LookRotation(flatFwd, Vector3.up);
+
+            Vector3 xzCandidate = transform.position + flatFwd * 0.68f;
+            float castTopY = transform.position.y + 1.85f;
+
+            // 1) Si el jugador apunta directamente a la parte superior (o borde superior) de una caja/superficie dentro de alcance, plantar ahi arriba
+            if (playerCamera != null)
+            {
+                Ray aimRay = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+                if (TryRaycastIgnoringPlayer(aimRay.origin, aimRay.direction, 2.6f, out RaycastHit aimHit))
+                {
+                    Vector2 hDelta = new Vector2(aimHit.point.x - transform.position.x, aimHit.point.z - transform.position.z);
+                    float dy = aimHit.point.y - transform.position.y;
+                    if (aimHit.normal.y >= 0.70f && hDelta.magnitude <= 2.0f && dy >= -1.2f && dy <= 1.55f)
+                    {
+                        plantPos = aimHit.point;
+                        return;
+                    }
+
+                    // Borde superior de caja alcanzable (e.g. hasta altura del pecho del jugador)
+                    Bounds cb = aimHit.collider.bounds;
+                    if (aimHit.normal.y < 0.70f && hDelta.magnitude <= 1.85f &&
+                        cb.max.y <= transform.position.y + 1.35f &&
+                        aimHit.point.y >= cb.max.y - 0.35f)
+                    {
+                        Vector3 inward = new Vector3(-aimHit.normal.x, 0f, -aimHit.normal.z);
+                        if (inward.sqrMagnitude > 1e-4f) inward.Normalize();
+                        Vector3 topProbe = new Vector3(aimHit.point.x, cb.max.y + 0.35f, aimHit.point.z) + inward * 0.20f;
+                        if (TryRaycastIgnoringPlayer(topProbe, Vector3.down, 1.0f, out RaycastHit lipTopHit) && lipTopHit.normal.y >= 0.70f)
+                        {
+                            plantPos = lipTopHit.point;
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // 2) Barrido horizontal a altura de cintura para no meter el punto dentro de cajas/paredes frontales
+            Vector3 sweepOrigin = transform.position + Vector3.up * 0.45f;
+            if (TrySphereCastIgnoringPlayer(sweepOrigin, 0.16f, flatFwd, 0.68f, out RaycastHit wallHit))
+            {
+                float safeDist = Mathf.Max(0.18f, wallHit.distance - 0.03f);
+                xzCandidate = transform.position + flatFwd * safeDist;
+            }
+
+            // 3) Raycast vertical desde arriba de la cabeza del jugador para apoyar sobre objetos y nunca nacer dentro de un collider
+            Vector3 downOrigin = new Vector3(xzCandidate.x, castTopY, xzCandidate.z);
+            if (TryRaycastIgnoringPlayer(downOrigin, Vector3.down, 4.5f, out RaycastHit topHit))
+            {
+                plantPos = topHit.point;
+            }
+            else
+            {
+                plantPos = new Vector3(xzCandidate.x, transform.position.y, xzCandidate.z);
+            }
+        }
+
+        private void DepenetratePlantedC4(GameObject bombObj)
+        {
+            if (bombObj == null) return;
+            Collider bombCol = bombObj.GetComponent<Collider>();
+            if (bombCol == null) return;
+
+            var overlapBuf = new Collider[16];
+            for (int iter = 0; iter < 6; iter++)
+            {
+                Vector3 boxCenter = bombObj.transform.TransformPoint(bombCol is BoxCollider bc ? bc.center : new Vector3(0f, 0.045f, 0f));
+                Vector3 halfExt = (bombCol is BoxCollider bc2 ? bc2.size * 0.5f : new Vector3(0.11f, 0.045f, 0.145f)) + new Vector3(0.01f, 0.005f, 0.01f);
+                int count = Physics.OverlapBoxNonAlloc(boxCenter, halfExt, overlapBuf, bombObj.transform.rotation, ~0, QueryTriggerInteraction.Ignore);
+
+                bool pushed = false;
+                for (int i = 0; i < count; i++)
+                {
+                    Collider other = overlapBuf[i];
+                    if (other == null || other == bombCol || other.transform.IsChildOf(transform) || other.transform.IsChildOf(bombObj.transform)) continue;
+
+                    if (Physics.ComputePenetration(
+                        bombCol, bombObj.transform.position, bombObj.transform.rotation,
+                        other, other.transform.position, other.transform.rotation,
+                        out Vector3 penDir, out float penDist))
+                    {
+                        if (penDist > 0.002f)
+                        {
+                            // Si casi todo el solapamiento es vertical hacia abajo contra un objeto, subir sobre su cara superior si es baja,
+                            // o empujar lateralmente para nunca quedar escondida adentro
+                            bombObj.transform.position += penDir * (penDist + 0.008f);
+                            pushed = true;
+                        }
+                    }
+                }
+                if (!pushed) break;
+            }
+
+            // Re-apoyar al suelo/caja debajo ignorando la propia bomba para que nunca quede flotando ni hundida
+            Vector3 snapOrigin = bombObj.transform.position + Vector3.up * 0.14f;
+            if (TryRaycastIgnoringPlayer(snapOrigin, Vector3.down, 2.5f, out RaycastHit supportHit, bombObj.transform))
+            {
+                bombObj.transform.position = supportHit.point;
+            }
+        }
+
         private void HandleDefusing()
         {
+            if (playerTeam != PlayerTeam.CounterTerrorist)
+            {
+                DefuseProgress = 0f;
+                return;
+            }
+
             var bomb = C4Bomb.Instance;
             if (bomb == null || !bomb.isPlanted || bomb.isDefused || bomb.isExploded)
             {
@@ -450,7 +670,7 @@ namespace StarterAssets
             holdingE = Input.GetKey(KeyCode.E);
 #endif
 
-            if (dist < 2.5f && holdingE)
+            if (dist < 2.8f && holdingE)
             {
                 DefuseProgress += Time.deltaTime / bomb.defuseDuration;
                 if (DefuseProgress >= 1f)
@@ -721,6 +941,7 @@ namespace StarterAssets
 
         public void InspectWeapon()
         {
+            if (IsDead) return;
             var weapon = CurrentWeapon;
             if (weapon == null || weapon.weaponAnimator == null || _isReloading) return;
 
@@ -729,6 +950,83 @@ namespace StarterAssets
                 weapon.weaponAnimator.ResetTrigger("Inspect");
                 weapon.weaponAnimator.SetTrigger("Inspect");
             }
+        }
+
+        public void SetTeam(PlayerTeam newTeam)
+        {
+            playerTeam = newTeam;
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                if (weapons[i].slotNumber == 4)
+                {
+                    weapons[i].isPossessed = (newTeam == PlayerTeam.Terrorist && (C4Bomb.Instance == null || !C4Bomb.Instance.isPlanted));
+                }
+            }
+            if (newTeam == PlayerTeam.CounterTerrorist && CurrentWeapon != null && CurrentWeapon.slotNumber == 4)
+            {
+                SelectSlot(1);
+            }
+            Debug.Log($"[Kereke] Rol cambiado a: {(newTeam == PlayerTeam.Terrorist ? "TERRORISTA" : "POLICÍA (CT)")}");
+        }
+
+        public void ApplyExplosionDamage(float rawDamage, float distance)
+        {
+            if (IsDead || rawDamage <= 0f) return;
+
+            float armorAbsorb = Mathf.Min(armor, rawDamage * 0.45f);
+            armor = Mathf.Max(0f, armor - armorAbsorb);
+            float hpLoss = Mathf.Max(0f, rawDamage - armorAbsorb * 0.5f);
+            health = Mathf.Max(0f, health - hpLoss);
+
+            Debug.Log($"[Kereke C4] Daño por explosion a {distance:F1}m: -{hpLoss:F1} HP | Vida={health:F0} Chaleco={armor:F0}");
+            if (health <= 0f)
+            {
+                Die();
+            }
+        }
+
+        public void Die()
+        {
+            if (IsDead) return;
+            IsDead = true;
+            health = 0f;
+            _isReloading = false;
+            _isAiming = false;
+            PlantProgress = 0f;
+            DefuseProgress = 0f;
+            if (_reloadCoroutine != null)
+            {
+                StopCoroutine(_reloadCoroutine);
+                _reloadCoroutine = null;
+            }
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                if (weapons[i].weaponObject != null)
+                {
+                    weapons[i].weaponObject.SetActive(false);
+                }
+            }
+            var ik = GetComponent<SoldierWeaponArmIK>();
+            if (ik != null) ik.enabled = false;
+            if (_fpc != null) _fpc.OnPlayerDied();
+
+            Debug.Log("[Kereke] JUGADOR ELIMINADO POR LA EXPLOSIÓN DE LA C4.");
+        }
+
+        public void RespawnForNewRound(Vector3 spawnPos, Quaternion spawnRot)
+        {
+            IsDead = false;
+            health = 100f;
+            armor = 100f;
+            _isReloading = false;
+            _isAiming = false;
+            PlantProgress = 0f;
+            DefuseProgress = 0f;
+            SetTeam(playerTeam);
+            var ik = GetComponent<SoldierWeaponArmIK>();
+            if (ik != null) ik.enabled = true;
+            SelectSlot(1);
+            if (_fpc != null) _fpc.OnPlayerRespawned(spawnPos, spawnRot);
         }
 
         private static bool HasAnimatorParameter(Animator anim, string paramName, AnimatorControllerParameterType paramType)

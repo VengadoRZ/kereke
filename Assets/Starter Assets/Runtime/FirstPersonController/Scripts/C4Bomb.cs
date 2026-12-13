@@ -8,8 +8,17 @@ namespace StarterAssets
         [Header("Bomb Settings")]
         public float timer = 45f;
         public float defuseDuration = 5f;
-        public float explosionRadius = 25f;
+
+        [Header("Explosion Damage (Adjustable per map)")]
+        public float explosionRadius = 22f;
+        public float lethalInnerRadius = 7f;
         public float explosionDamage = 500f;
+        public float minEdgeDamage = 15f;
+
+        [Header("C4 Audio")]
+        public AudioClip plantedVoiceClip;
+        public AudioClip beepClip;
+        public AudioClip explodeClip;
 
         [Header("State")]
         public bool isPlanted = true;
@@ -20,6 +29,8 @@ namespace StarterAssets
         private float _nextBeepTime = 0f;
         private Light _ledLight;
         private AudioSource _audioSource;
+        private AudioClip _fallbackBeepClip;
+        private AudioClip _fallbackExplodeClip;
 
         public float TimeRemaining => _timeRemaining;
         public static C4Bomb Instance { get; private set; }
@@ -30,7 +41,10 @@ namespace StarterAssets
             _timeRemaining = timer;
             _audioSource = GetComponent<AudioSource>();
             if (_audioSource == null) _audioSource = gameObject.AddComponent<AudioSource>();
-            _audioSource.spatialBlend = 1.0f; // 3D sound
+            _audioSource.spatialBlend = 0.65f;
+            _audioSource.minDistance = 4f;
+            _audioSource.maxDistance = 35f;
+            _audioSource.playOnAwake = false;
 
             _ledLight = GetComponentInChildren<Light>();
             if (_ledLight == null)
@@ -41,9 +55,18 @@ namespace StarterAssets
                 _ledLight = lightObj.AddComponent<Light>();
                 _ledLight.type = LightType.Point;
                 _ledLight.color = Color.red;
-                _ledLight.range = 3f;
+                _ledLight.range = 3.5f;
                 _ledLight.intensity = 0f;
             }
+        }
+
+        private void Start()
+        {
+            if (isPlanted && plantedVoiceClip != null)
+            {
+                PlayClip2D(plantedVoiceClip, 0.95f);
+            }
+            _nextBeepTime = Time.time + 0.35f;
         }
 
         private void Update()
@@ -52,12 +75,16 @@ namespace StarterAssets
 
             _timeRemaining -= Time.deltaTime;
 
-            // Beep interval accelerates as time runs out
-            float beepInterval = Mathf.Lerp(0.18f, 1.2f, _timeRemaining / timer);
+            // El intervalo entre pitidos y destellos de LED se acelera progresivamente al acercarse a 0
+            float frac = Mathf.Clamp01(_timeRemaining / Mathf.Max(0.01f, timer));
+            float beepInterval = Mathf.Lerp(0.09f, 1.15f, Mathf.Pow(frac, 1.35f));
+
             if (Time.time >= _nextBeepTime)
             {
                 _nextBeepTime = Time.time + beepInterval;
-                StartCoroutine(FlashLed());
+                float flashOnTime = Mathf.Min(0.08f, beepInterval * 0.45f);
+                StartCoroutine(FlashLed(flashOnTime));
+                PlayBeep();
             }
 
             if (_timeRemaining <= 0f)
@@ -66,17 +93,28 @@ namespace StarterAssets
             }
         }
 
-        private IEnumerator FlashLed()
+        private void PlayBeep()
         {
-            if (_ledLight != null) _ledLight.intensity = 2.5f;
-            yield return new WaitForSeconds(0.08f);
-            if (_ledLight != null) _ledLight.intensity = 0f;
+            if (_audioSource == null) return;
+            AudioClip clip = beepClip != null ? beepClip : GetFallbackBeepClip();
+            if (clip != null)
+            {
+                _audioSource.PlayOneShot(clip, 0.95f);
+            }
+        }
+
+        private IEnumerator FlashLed(float duration)
+        {
+            if (_ledLight != null) _ledLight.intensity = 3.5f;
+            yield return new WaitForSeconds(Mathf.Max(0.025f, duration));
+            if (_ledLight != null && !isDefused) _ledLight.intensity = 0f;
         }
 
         public void Defuse()
         {
             if (isDefused || isExploded) return;
             isDefused = true;
+            StopAllCoroutines();
             if (_ledLight != null)
             {
                 _ledLight.color = Color.green;
@@ -85,12 +123,53 @@ namespace StarterAssets
             Debug.Log("[Kereke] ¡BOMBA DESACTIVADA! LOS ANTITERRORISTAS GANAN.");
         }
 
+        public float CalculateDamageAtDistance(float distance)
+        {
+            if (distance > explosionRadius) return 0f;
+            if (distance <= lethalInnerRadius) return explosionDamage;
+
+            float range = Mathf.Max(0.01f, explosionRadius - lethalInnerRadius);
+            float t = Mathf.Clamp01((distance - lethalInnerRadius) / range);
+            float blastFactor = Mathf.Pow(1f - t, 1.8f);
+            return Mathf.Lerp(minEdgeDamage, explosionDamage, blastFactor);
+        }
+
         private void Explode()
         {
             isExploded = true;
             Debug.Log("[Kereke] ¡LA BOMBA EXPLOTÓ! TERRORISTAS GANAN.");
 
-            // Spawn explosion effect
+            // Reproducir sonido de explosion en objeto independiente para que no se corte al destruir la bomba
+            AudioClip expClip = explodeClip != null ? explodeClip : GetFallbackExplodeClip();
+            if (expClip != null)
+            {
+                var sfxObj = new GameObject("C4_Explosion_SFX");
+                sfxObj.transform.position = transform.position;
+                var src = sfxObj.AddComponent<AudioSource>();
+                src.clip = expClip;
+                src.spatialBlend = 0.35f;
+                src.minDistance = 8f;
+                src.maxDistance = 60f;
+                src.volume = 1.0f;
+                src.Play();
+                Destroy(sfxObj, expClip.length + 0.25f);
+            }
+
+            // Aplicar daño por distancia a todos los jugadores dentro del radio de explosion
+            var players = FindObjectsByType<WeaponManager>(FindObjectsSortMode.None);
+            for (int i = 0; i < players.Length; i++)
+            {
+                var wm = players[i];
+                if (wm == null) continue;
+                float dist = Vector3.Distance(transform.position, wm.transform.position);
+                float dmg = CalculateDamageAtDistance(dist);
+                if (dmg > 0f)
+                {
+                    wm.ApplyExplosionDamage(dmg, dist);
+                }
+            }
+
+            // Efecto visual de explosion
             var boom = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             boom.name = "ExplosionVisual";
             boom.transform.position = transform.position;
@@ -103,7 +182,62 @@ namespace StarterAssets
             boom.GetComponent<Renderer>().sharedMaterial = mat;
 
             Destroy(boom, 0.5f);
-            Destroy(gameObject, 1.0f);
+            Destroy(gameObject, 0.25f);
+        }
+
+        private static void PlayClip2D(AudioClip clip, float volume)
+        {
+            var go = new GameObject("C4_Voice_2D");
+            var src = go.AddComponent<AudioSource>();
+            src.clip = clip;
+            src.spatialBlend = 0f;
+            src.volume = volume;
+            src.Play();
+            Destroy(go, clip.length + 0.2f);
+        }
+
+        private AudioClip GetFallbackBeepClip()
+        {
+            if (_fallbackBeepClip != null) return _fallbackBeepClip;
+            const int sr = 44100;
+            int len = (int)(sr * 0.07f);
+            float[] samples = new float[len];
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                float env = Mathf.Min(t / 0.003f, 1f) * Mathf.Exp(-Mathf.Max(t - 0.015f, 0f) / 0.018f);
+                samples[i] = Mathf.Sin(2f * Mathf.PI * 2920f * t) * env * 0.8f;
+            }
+            _fallbackBeepClip = AudioClip.Create("C4_Beep_Fallback", len, 1, sr, false);
+            _fallbackBeepClip.SetData(samples, 0);
+            return _fallbackBeepClip;
+        }
+
+        private AudioClip GetFallbackExplodeClip()
+        {
+            if (_fallbackExplodeClip != null) return _fallbackExplodeClip;
+            const int sr = 44100;
+            int len = (int)(sr * 0.9f);
+            float[] samples = new float[len];
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                float env = Mathf.Exp(-t * 4.5f);
+                float sub = Mathf.Sin(2f * Mathf.PI * (65f - 35f * t) * t);
+                float noise = (Mathf.PerlinNoise(t * 900f, 0.5f) * 2f - 1f);
+                samples[i] = Mathf.Clamp((sub * 0.55f + noise * 0.55f) * env, -1f, 1f);
+            }
+            _fallbackExplodeClip = AudioClip.Create("C4_Explode_Fallback", len, 1, sr, false);
+            _fallbackExplodeClip.SetData(samples, 0);
+            return _fallbackExplodeClip;
+        }
+
+        private void OnDrawGizmosSelected()
+        {
+            Gizmos.color = new Color(1f, 0.1f, 0.1f, 0.7f);
+            Gizmos.DrawWireSphere(transform.position, lethalInnerRadius);
+            Gizmos.color = new Color(1f, 0.6f, 0.1f, 0.45f);
+            Gizmos.DrawWireSphere(transform.position, explosionRadius);
         }
     }
 }

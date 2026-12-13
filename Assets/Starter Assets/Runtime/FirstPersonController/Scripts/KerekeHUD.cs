@@ -82,13 +82,17 @@ namespace StarterAssets
             float W = Screen.width;
             float H = Screen.height;
 
-            DrawCrosshair(W, H);
+            if (!_wm.IsDead)
+            {
+                DrawCrosshair(W, H);
+            }
             DrawBottomLeftHUD(W, H);
             DrawBottomRightAmmo(W, H);
             DrawBottomCenterTimer(W, H);
             DrawRadar(W, H);
             DrawPlantDefuseBar(W, H);
             DrawWeaponSwitchBar(W, H);
+            DrawTeamAndDeathHUD(W, H);
         }
 
         // =====================================================================
@@ -282,7 +286,22 @@ namespace StarterAssets
         {
             bool planting  = _wm.IsPlanting;
             bool defusing  = _wm.IsDefusing;
-            if (!planting && !defusing) return;
+            if (!planting && !defusing)
+            {
+                if (!_wm.IsDead &&
+                    _wm.playerTeam == PlayerTeam.CounterTerrorist &&
+                    C4Bomb.Instance != null &&
+                    C4Bomb.Instance.isPlanted &&
+                    !C4Bomb.Instance.isDefused &&
+                    !C4Bomb.Instance.isExploded &&
+                    Vector3.Distance(_wm.transform.position, C4Bomb.Instance.transform.position) < 2.8f)
+                {
+                    var promptStyle = new GUIStyle(_st_medium) { alignment = TextAnchor.MiddleCenter };
+                    DrawShadowText(new Rect((W - 340f) * 0.5f, H * 0.62f, 340f, 24f),
+                        "Mantén [E] para desactivar la C4", promptStyle, new Color(0.25f, 0.9f, 1f, 1f));
+                }
+                return;
+            }
 
             float progress  = planting ? _wm.PlantProgress : _wm.DefuseProgress;
             string label    = planting ? "PLANTANDO..." : "DESACTIVANDO...";
@@ -378,6 +397,24 @@ namespace StarterAssets
             foreach (var w in _wm.weapons)
                 if (w.slotNumber == slot && w.isPossessed) return true;
             return false;
+        }
+
+        private void DrawTeamAndDeathHUD(float W, float H)
+        {
+            bool isCT = _wm.playerTeam == PlayerTeam.CounterTerrorist;
+            string teamText = isCT ? "POLICÍA [M]" : "TERRORISTA [M]";
+            Color teamCol = isCT ? new Color(0.32f, 0.80f, 1f, 1f) : new Color(1f, 0.72f, 0.22f, 1f);
+            var teamStyle = new GUIStyle(_st_medium) { alignment = TextAnchor.UpperRight };
+            DrawShadowText(new Rect(W - 220f, 16f, 204f, 24f), teamText, teamStyle, teamCol);
+
+            if (_wm.IsDead)
+            {
+                DrawPixelRect(0f, 0f, W, H, new Color(0.18f, 0f, 0f, 0.36f));
+                var titleStyle = new GUIStyle(_st_large) { alignment = TextAnchor.MiddleCenter, fontSize = 26 };
+                var subStyle = new GUIStyle(_st_medium) { alignment = TextAnchor.MiddleCenter };
+                DrawShadowText(new Rect((W - 420f) * 0.5f, H * 0.42f, 420f, 36f), "HAS MUERTO", titleStyle, CS_RED);
+                DrawShadowText(new Rect((W - 420f) * 0.5f, H * 0.42f + 40f, 420f, 24f), "Esperando siguiente ronda...", subStyle, Color.white);
+            }
         }
     }
 }

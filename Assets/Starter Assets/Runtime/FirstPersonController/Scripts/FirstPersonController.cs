@@ -96,7 +96,10 @@ namespace StarterAssets
 #endif
 		private CharacterController _controller;
 		private StarterAssetsInputs _input;
+		private WeaponManager _weaponManager;
 		private GameObject _mainCamera;
+		private bool _isDead;
+		private float _deathElapsed;
 
 		private const float _threshold = 0.01f;
 
@@ -128,6 +131,7 @@ namespace StarterAssets
 		{
 			_controller = GetComponent<CharacterController>();
 			_input = GetComponent<StarterAssetsInputs>();
+			_weaponManager = GetComponent<WeaponManager>();
 #if ENABLE_INPUT_SYSTEM
 			_playerInput = GetComponent<PlayerInput>();
 #else
@@ -236,6 +240,11 @@ namespace StarterAssets
 
 		private void Update()
 		{
+			if (_isDead || (_weaponManager != null && _weaponManager.IsDead))
+			{
+				UpdateDeathCollapse();
+				return;
+			}
 			HandleCrouch();
 			GroundedCheck();
 			JumpAndGravity();
@@ -244,8 +253,97 @@ namespace StarterAssets
 
 		private void LateUpdate()
 		{
-			CameraRotation();
+			if (!_isDead && (_weaponManager == null || !_weaponManager.IsDead))
+			{
+				CameraRotation();
+			}
 			UpdateBodyMeshFirstPersonBones();
+		}
+
+		public void OnPlayerDied()
+		{
+			_isDead = true;
+			_deathElapsed = 0f;
+			_speed = 0f;
+			_verticalVelocity = 0f;
+			_isCrouched = false;
+			if (_input != null)
+			{
+				_input.move = Vector2.zero;
+				_input.look = Vector2.zero;
+				_input.jump = false;
+				_input.sprint = false;
+			}
+			if (_hasAnimator)
+			{
+				_animator.SetFloat(_animIDSpeed, 0f);
+				_animator.SetFloat(_animIDMoveX, 0f);
+				_animator.SetFloat(_animIDMoveZ, 0f);
+			}
+			foreach (var smr in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+			{
+				smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
+			}
+		}
+
+		public void OnPlayerRespawned(Vector3 spawnPos, Quaternion spawnRot)
+		{
+			_isDead = false;
+			_deathElapsed = 0f;
+			_speed = 0f;
+			_verticalVelocity = 0f;
+			_isCrouched = false;
+			if (_controller != null)
+			{
+				_controller.enabled = false;
+				_controller.height = StandingHeight;
+				_controller.center = new Vector3(0f, StandingHeight * 0.465f, 0f);
+				transform.SetPositionAndRotation(spawnPos, spawnRot);
+				_controller.enabled = true;
+			}
+			else
+			{
+				transform.SetPositionAndRotation(spawnPos, spawnRot);
+			}
+
+			_cinemachineTargetPitch = 0f;
+			SetupLocalVisibility();
+			if (CinemachineCameraTarget != null)
+			{
+				CinemachineCameraTarget.transform.localPosition = new Vector3(0f, StandingCameraY, CameraForwardOffset);
+				CinemachineCameraTarget.transform.localRotation = Quaternion.identity;
+			}
+		}
+
+		private void UpdateDeathCollapse()
+		{
+			_deathElapsed += Time.deltaTime;
+			GroundedCheck();
+			if (Grounded && _verticalVelocity < 0f) _verticalVelocity = -2f;
+			else _verticalVelocity += Gravity * Time.deltaTime;
+
+			if (_controller != null && _controller.enabled)
+			{
+				_controller.height = Mathf.Lerp(_controller.height, 0.55f, Time.deltaTime * 10f);
+				_controller.center = new Vector3(0f, _controller.height * 0.5f, 0f);
+				_controller.Move(new Vector3(0f, _verticalVelocity, 0f) * Time.deltaTime);
+			}
+
+			if (CinemachineCameraTarget != null)
+			{
+				float t = Mathf.Clamp01(_deathElapsed / 0.45f);
+				float smooth = t * t * (3f - 2f * t);
+				Vector3 camPos = CinemachineCameraTarget.transform.localPosition;
+				camPos.y = Mathf.Lerp(camPos.y, 0.22f, Time.deltaTime * 10f);
+				camPos.z = Mathf.Lerp(camPos.z, 0.45f, Time.deltaTime * 10f);
+				CinemachineCameraTarget.transform.localPosition = camPos;
+
+				Quaternion fallenRot = Quaternion.Euler(18f, 0f, -68f);
+				CinemachineCameraTarget.transform.localRotation = Quaternion.Slerp(
+					Quaternion.Euler(_cinemachineTargetPitch, 0f, 0f),
+					fallenRot,
+					smooth);
+			}
 		}
 
 		private void UpdateBodyMeshFirstPersonBones()
