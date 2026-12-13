@@ -52,8 +52,8 @@ namespace StarterAssets
 
         [Header("Camera & Aiming")]
         public Camera playerCamera;
-        public float normalFOV = 65f;
-        public float aimFOV = 50f;
+        public float normalFOV = 74f;
+        public float aimFOV = 54f;
         public float aimSpeed = 12f;
 
         [Header("C4 Prefab / Settings")]
@@ -202,6 +202,7 @@ namespace StarterAssets
             HandleAiming();
             HandleShootingOrAction();
             HandleReload();
+            HandleInspect();
             HandleDefusing();
         }
 
@@ -484,6 +485,15 @@ namespace StarterAssets
                 _nextFireTime = Time.time + (stab ? 0.8f : 0.4f);
                 float damage = stab ? 90f : 45f;
 
+                if (knife.weaponAnimator != null)
+                {
+                    if (HasAnimatorParameter(knife.weaponAnimator, "Inspect", AnimatorControllerParameterType.Trigger))
+                        knife.weaponAnimator.ResetTrigger("Inspect");
+                    string trig = stab ? "Stab" : "Slash";
+                    if (HasAnimatorParameter(knife.weaponAnimator, trig, AnimatorControllerParameterType.Trigger))
+                        knife.weaponAnimator.SetTrigger(trig);
+                }
+
                 Ray ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
                 if (Physics.Raycast(ray, out RaycastHit hit, 2.2f))
                 {
@@ -688,16 +698,67 @@ namespace StarterAssets
             _reloadCoroutine = null;
         }
 
+        private void HandleInspect()
+        {
+            var weapon = CurrentWeapon;
+            if (weapon == null || _isReloading || IsPlanting || IsDefusing) return;
+
+            bool inspectPressed = false;
+#if ENABLE_INPUT_SYSTEM
+            if (Keyboard.current != null)
+            {
+                inspectPressed = Keyboard.current.hKey.wasPressedThisFrame;
+            }
+#else
+            inspectPressed = Input.GetKeyDown(KeyCode.H);
+#endif
+
+            if (inspectPressed)
+            {
+                InspectWeapon();
+            }
+        }
+
+        public void InspectWeapon()
+        {
+            var weapon = CurrentWeapon;
+            if (weapon == null || weapon.weaponAnimator == null || _isReloading) return;
+
+            if (HasAnimatorParameter(weapon.weaponAnimator, "Inspect", AnimatorControllerParameterType.Trigger))
+            {
+                weapon.weaponAnimator.ResetTrigger("Inspect");
+                weapon.weaponAnimator.SetTrigger("Inspect");
+            }
+        }
+
+        private static bool HasAnimatorParameter(Animator anim, string paramName, AnimatorControllerParameterType paramType)
+        {
+            if (anim == null || anim.runtimeAnimatorController == null) return false;
+            var parameters = anim.parameters;
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                if (parameters[i].type == paramType && parameters[i].name == paramName)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void HandleAiming()
         {
             bool aimInput = false;
+            bool canAim = CurrentWeapon == null || CurrentWeapon.slotNumber <= 2;
 #if ENABLE_INPUT_SYSTEM
-            if (Mouse.current != null)
+            if (canAim && Mouse.current != null)
             {
                 aimInput = Mouse.current.rightButton.isPressed;
             }
 #else
-            aimInput = Input.GetMouseButton(1);
+            if (canAim)
+            {
+                aimInput = Input.GetMouseButton(1);
+            }
 #endif
 
             _isAiming = aimInput;
@@ -709,7 +770,8 @@ namespace StarterAssets
             }
 
             var cur = CurrentWeapon;
-            if (cur != null && cur.weaponAnimator != null)
+            if (cur != null && cur.weaponAnimator != null &&
+                HasAnimatorParameter(cur.weaponAnimator, "IsAiming", AnimatorControllerParameterType.Bool))
             {
                 cur.weaponAnimator.SetBool("IsAiming", _isAiming);
             }
