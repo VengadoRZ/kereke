@@ -346,7 +346,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Unity.StarterAssets::StarterAssets.C4Bomb
   timer: 45
-  defuseDuration: 5
+  defuseDuration: 8
   explosionRadius: 22
   lethalInnerRadius: 7
   explosionDamage: 500

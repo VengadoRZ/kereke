@@ -13,11 +13,19 @@ namespace StarterAssets
 	{
 		[Header("Player")]
 		[Tooltip("Move speed of the character in m/s")]
-		public float MoveSpeed = 4.0f;
+		public float MoveSpeed = 5.7f;
+		[Tooltip("Stealth walk speed in m/s when holding Shift (silent footsteps)")]
+		public float StealthWalkSpeed = 3.0f;
 		[Tooltip("Sprint speed of the character in m/s")]
-		public float SprintSpeed = 6.0f;
+		public float SprintSpeed = 6.6f;
 		[Tooltip("Crouch speed of the character in m/s")]
-		public float CrouchSpeed = 2.0f;
+		public float CrouchSpeed = 2.25f;
+
+		[Header("Tactical Audio & Stealth")]
+		public AudioClip[] FootstepAudioClips;
+		public AudioClip LandingAudioClip;
+		public AudioClip JumpAudioClip;
+		public bool IsStealthWalking { get; private set; }
 		[Tooltip("Rotation speed of the character")]
 		public float RotationSpeed = 1.0f;
 		[Tooltip("Acceleration and deceleration")]
@@ -100,6 +108,23 @@ namespace StarterAssets
 		private GameObject _mainCamera;
 		private bool _isDead;
 		private float _deathElapsed;
+		private Transform _camDefaultParent;
+		private Vector3 _camDefaultLocalPos;
+		private Quaternion _camDefaultLocalRot;
+		private bool _camMountSaved;
+		private float _specYaw;
+		private float _specPitch = 16f;
+		private readonly System.Collections.Generic.List<ICombatant> _specCandidates = new System.Collections.Generic.List<ICombatant>();
+		private int _specIndex = 0;
+
+		private AudioSource _fxAudioSource;
+		private float _footstepDist;
+		private int _stepClipIndex;
+		private bool _wasGrounded = true;
+		private float _airborneElapsed;
+
+		public bool IsSpectating { get; private set; }
+		public ICombatant SpectatingTarget { get; private set; }
 
 		private const float _threshold = 0.01f;
 
@@ -117,10 +142,24 @@ namespace StarterAssets
 
 		private void Awake()
 		{
+			MoveSpeed = Mathf.Max(MoveSpeed, 5.7f);
+			StealthWalkSpeed = Mathf.Max(StealthWalkSpeed, 3.0f);
+			SprintSpeed = Mathf.Max(SprintSpeed, 6.6f);
+			CrouchSpeed = Mathf.Max(CrouchSpeed, 2.25f);
 			if (_mainCamera == null)
 			{
 				_mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
 			}
+			SaveCameraDefaultMount();
+		}
+
+		private void SaveCameraDefaultMount()
+		{
+			if (_camMountSaved || _mainCamera == null) return;
+			_camDefaultParent = _mainCamera.transform.parent;
+			_camDefaultLocalPos = _mainCamera.transform.localPosition;
+			_camDefaultLocalRot = _mainCamera.transform.localRotation;
+			_camMountSaved = true;
 		}
 
 		private Transform[] _hiddenFirstPersonBones;
@@ -136,6 +175,10 @@ namespace StarterAssets
 			_controller = GetComponent<CharacterController>();
 			_input = GetComponent<StarterAssetsInputs>();
 			_weaponManager = GetComponent<WeaponManager>();
+			_fxAudioSource = gameObject.AddComponent<AudioSource>();
+			_fxAudioSource.playOnAwake = false;
+			_fxAudioSource.spatialBlend = 0f;
+			_wasGrounded = Grounded;
 #if ENABLE_INPUT_SYSTEM
 			_playerInput = GetComponent<PlayerInput>();
 #else
@@ -250,9 +293,16 @@ namespace StarterAssets
 
 			if (!HideHeadLocally) return;
 
-			// Prevent head/eyes/mask geometry AND base skin Body from obstructing camera while keeping shadow active
-			var renderers = GetComponentsInChildren<SkinnedMeshRenderer>(true);
-			foreach (var smr in renderers)
+			// Solo aplicamos visibilidad local a las mallas del cuerpo del jugador (SOLDADO / SWAT),
+			// sin tocar nunca las mallas propias del viewmodel de armas (Hand_Mesh, etc.).
+			ApplyLocalVisibilityToBodyRoot(_terroristRoot);
+			ApplyLocalVisibilityToBodyRoot(_ctRoot);
+		}
+
+		private static void ApplyLocalVisibilityToBodyRoot(Transform root)
+		{
+			if (root == null) return;
+			foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
 			{
 				string rName = smr.name.ToLower();
 				if (rName.Contains("mask") || rName.Contains("eye") || rName.Contains("eyelash") || rName.Contains("head"))
@@ -262,6 +312,7 @@ namespace StarterAssets
 				else
 				{
 					smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+					smr.updateWhenOffscreen = true;
 					smr.enabled = true;
 				}
 			}
@@ -269,20 +320,39 @@ namespace StarterAssets
 
 		private void Update()
 		{
+			if (WeaponManager.IsGameMenuBlockingInput)
+			{
+				return;
+			}
 			if (_isDead || (_weaponManager != null && _weaponManager.IsDead))
 			{
 				UpdateDeathCollapse();
 				return;
 			}
+			bool buyFrozen = MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsBuyFreezeActive;
+			if (buyFrozen && _input != null)
+			{
+				_input.move = Vector2.zero;
+				_input.jump = false;
+			}
 			HandleCrouch();
 			GroundedCheck();
+			TrackLandingAudio();
 			JumpAndGravity();
 			Move();
 		}
 
 		private void LateUpdate()
 		{
-			if (!_isDead && (_weaponManager == null || !_weaponManager.IsDead))
+			if (IsSpectating)
+			{
+				if (!WeaponManager.IsGameMenuBlockingInput)
+				{
+					UpdateSpectatorCamera();
+				}
+				return;
+			}
+			if (!WeaponManager.IsGameMenuBlockingInput && !_isDead && (_weaponManager == null || !_weaponManager.IsDead))
 			{
 				CameraRotation();
 			}
@@ -292,9 +362,14 @@ namespace StarterAssets
 		public void OnPlayerDied()
 		{
 			_isDead = true;
+			IsSpectating = false;
+			SpectatingTarget = null;
 			_deathElapsed = 0f;
 			_speed = 0f;
 			_verticalVelocity = 0f;
+			_footstepDist = 0f;
+			_wasGrounded = true;
+			_airborneElapsed = 0f;
 			_isCrouched = false;
 			if (_input != null)
 			{
@@ -309,7 +384,14 @@ namespace StarterAssets
 				_animator.SetFloat(_animIDMoveX, 0f);
 				_animator.SetFloat(_animIDMoveZ, 0f);
 			}
-			foreach (var smr in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+			SetBodyShadowCastingOnly(_terroristRoot);
+			SetBodyShadowCastingOnly(_ctRoot);
+		}
+
+		private static void SetBodyShadowCastingOnly(Transform root)
+		{
+			if (root == null) return;
+			foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
 			{
 				smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
 			}
@@ -318,9 +400,15 @@ namespace StarterAssets
 		public void OnPlayerRespawned(Vector3 spawnPos, Quaternion spawnRot)
 		{
 			_isDead = false;
+			IsSpectating = false;
+			SpectatingTarget = null;
 			_deathElapsed = 0f;
+			RestoreFirstPersonCameraMount();
 			_speed = 0f;
 			_verticalVelocity = 0f;
+			_footstepDist = 0f;
+			_wasGrounded = true;
+			_airborneElapsed = 0f;
 			_isCrouched = false;
 			if (_controller != null)
 			{
@@ -358,7 +446,7 @@ namespace StarterAssets
 				_controller.Move(new Vector3(0f, _verticalVelocity, 0f) * Time.deltaTime);
 			}
 
-			if (CinemachineCameraTarget != null)
+			if (CinemachineCameraTarget != null && !IsSpectating)
 			{
 				float t = Mathf.Clamp01(_deathElapsed / 0.45f);
 				float smooth = t * t * (3f - 2f * t);
@@ -373,6 +461,176 @@ namespace StarterAssets
 					fallenRot,
 					smooth);
 			}
+
+			if (_deathElapsed >= 1.35f)
+			{
+				if (!IsSpectating)
+				{
+					AcquireSpectatorTarget(0);
+					if (SpectatingTarget != null)
+					{
+						EnterSpectatorMode();
+					}
+				}
+				else
+				{
+					HandleSpectatorCycleInput();
+				}
+			}
+		}
+
+		private void EnterSpectatorMode()
+		{
+			SaveCameraDefaultMount();
+			IsSpectating = true;
+			if (_mainCamera != null)
+			{
+				var brain = _mainCamera.GetComponent("CinemachineBrain") as Behaviour;
+				if (brain != null) brain.enabled = false;
+				_mainCamera.transform.SetParent(null, true);
+				Camera cam = _mainCamera.GetComponent<Camera>();
+				if (cam != null) cam.fieldOfView = 74f;
+			}
+			if (SpectatingTarget != null && SpectatingTarget.Transform != null)
+			{
+				_specYaw = SpectatingTarget.Transform.eulerAngles.y;
+			}
+			_specPitch = 16f;
+		}
+
+		private void RestoreFirstPersonCameraMount()
+		{
+			if (_mainCamera == null || !_camMountSaved) return;
+			_mainCamera.transform.SetParent(_camDefaultParent, false);
+			_mainCamera.transform.localPosition = _camDefaultLocalPos;
+			_mainCamera.transform.localRotation = _camDefaultLocalRot;
+			var brain = _mainCamera.GetComponent("CinemachineBrain") as Behaviour;
+			if (brain != null) brain.enabled = true;
+		}
+
+		private void HandleSpectatorCycleInput()
+		{
+			int delta = 0;
+#if ENABLE_INPUT_SYSTEM
+			if (Mouse.current != null)
+			{
+				if (Mouse.current.leftButton.wasPressedThisFrame) delta = 1;
+				else if (Mouse.current.rightButton.wasPressedThisFrame) delta = -1;
+			}
+			if (delta == 0 && Keyboard.current != null)
+			{
+				if (Keyboard.current.rightArrowKey.wasPressedThisFrame || Keyboard.current.spaceKey.wasPressedThisFrame || Keyboard.current.eKey.wasPressedThisFrame)
+					delta = 1;
+				else if (Keyboard.current.leftArrowKey.wasPressedThisFrame || Keyboard.current.qKey.wasPressedThisFrame)
+					delta = -1;
+			}
+#else
+			if (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.E))
+				delta = 1;
+			else if (Input.GetMouseButtonDown(1) || Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.Q))
+				delta = -1;
+#endif
+			if (delta != 0)
+			{
+				CycleSpectatorTarget(delta);
+			}
+		}
+
+		public void CycleSpectatorTarget(int delta)
+		{
+			AcquireSpectatorTarget(delta);
+		}
+
+		private void AcquireSpectatorTarget(int delta)
+		{
+			_specCandidates.Clear();
+			var mgr = MatchRoundManager.Instance;
+			if (mgr != null)
+			{
+				PlayerTeam preferred = _weaponManager != null ? _weaponManager.playerTeam : PlayerTeam.Terrorist;
+				for (int pass = 0; pass < 2; pass++)
+				{
+					bool onlyPreferredTeam = (pass == 0);
+					for (int i = 0; i < mgr.Combatants.Count; i++)
+					{
+						var b = mgr.Combatants[i];
+						if (b == null || !b.IsAlive || b == (ICombatant)_weaponManager) continue;
+						if (onlyPreferredTeam && b.Team != preferred) continue;
+						if (!_specCandidates.Contains(b)) _specCandidates.Add(b);
+					}
+					if (_specCandidates.Count > 0) break;
+				}
+			}
+
+			if (_specCandidates.Count == 0)
+			{
+				SpectatingTarget = null;
+				return;
+			}
+
+			int curIdx = SpectatingTarget != null ? _specCandidates.IndexOf(SpectatingTarget) : -1;
+			if (curIdx < 0)
+			{
+				_specIndex = 0;
+			}
+			else
+			{
+				_specIndex = (curIdx + delta + _specCandidates.Count * 4) % _specCandidates.Count;
+			}
+			SpectatingTarget = _specCandidates[_specIndex];
+			if (SpectatingTarget != null && SpectatingTarget.Transform != null && delta != 0)
+			{
+				_specYaw = SpectatingTarget.Transform.eulerAngles.y;
+			}
+		}
+
+		private void UpdateSpectatorCamera()
+		{
+			if (_mainCamera == null) return;
+			if (SpectatingTarget == null || !SpectatingTarget.IsAlive || SpectatingTarget.Transform == null)
+			{
+				AcquireSpectatorTarget(1);
+				if (SpectatingTarget == null || SpectatingTarget.Transform == null) return;
+				_specYaw = SpectatingTarget.Transform.eulerAngles.y;
+			}
+
+			if (_input != null && _input.look.sqrMagnitude >= _threshold)
+			{
+				float mult = IsCurrentDeviceMouse ? 1.0f : Time.deltaTime;
+				_specYaw += _input.look.x * RotationSpeed * mult;
+				_specPitch = ClampAngle(_specPitch + _input.look.y * RotationSpeed * mult, -15f, 65f);
+			}
+			else
+			{
+				// Seguimiento suave detrás del objetivo cuando no se mueve el ratón
+				float targetYaw = SpectatingTarget.Transform.eulerAngles.y;
+				_specYaw = Mathf.LerpAngle(_specYaw, targetYaw, Time.deltaTime * 2.5f);
+			}
+
+			Vector3 pivot = SpectatingTarget.Transform.position + Vector3.up * 1.48f;
+			Quaternion orbitRot = Quaternion.Euler(_specPitch, _specYaw, 0f);
+			Vector3 backDir = orbitRot * Vector3.back;
+			float desiredDist = 2.85f;
+			float safeDist = ComputeSafeSpectatorDistance(pivot, backDir, desiredDist, SpectatingTarget.Transform);
+
+			Vector3 desiredCamPos = pivot + backDir * safeDist;
+			_mainCamera.transform.position = Vector3.Lerp(_mainCamera.transform.position, desiredCamPos, Time.deltaTime * 18f);
+			_mainCamera.transform.LookAt(pivot + Vector3.up * 0.10f);
+		}
+
+		private float ComputeSafeSpectatorDistance(Vector3 pivot, Vector3 dir, float maxDist, Transform ignoreTarget)
+		{
+			float closest = maxDist;
+			var hits = Physics.RaycastAll(pivot, dir, maxDist, ~0, QueryTriggerInteraction.Ignore);
+			for (int i = 0; i < hits.Length; i++)
+			{
+				Transform hT = hits[i].collider.transform;
+				if (hT == transform || hT.IsChildOf(transform)) continue;
+				if (ignoreTarget != null && (hT == ignoreTarget || hT.IsChildOf(ignoreTarget))) continue;
+				float d = Mathf.Max(0.45f, hits[i].distance - 0.22f);
+				if (d < closest) closest = d;
+			}
+			return closest;
 		}
 
 		private void UpdateBodyMeshFirstPersonBones()
@@ -402,16 +660,7 @@ namespace StarterAssets
 
 		private void HandleCrouch()
 		{
-			bool crouchPressed = false;
-#if ENABLE_INPUT_SYSTEM
-			if (Keyboard.current != null)
-			{
-				crouchPressed = Keyboard.current.leftCtrlKey.isPressed || Keyboard.current.cKey.isPressed;
-			}
-#else
-			crouchPressed = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C);
-#endif
-			_isCrouched = crouchPressed;
+			_isCrouched = KerekeInput.IsHeld(GameAction.Crouch);
 
 			// Adjust collider height smoothly
 			float targetHeight = _isCrouched ? CrouchingHeight : StandingHeight;
@@ -482,20 +731,71 @@ namespace StarterAssets
 			}
 		}
 
+		private void TrackLandingAudio()
+		{
+			if (!Grounded)
+			{
+				_airborneElapsed += Time.deltaTime;
+			}
+			else
+			{
+				if (!_wasGrounded && _airborneElapsed > 0.14f)
+				{
+					PlayLocalStepClip(LandingAudioClip != null ? LandingAudioClip : TacticalCombatFX.GetFallbackLandClip(), 0.52f, Random.Range(0.95f, 1.05f));
+					if (_weaponManager != null)
+					{
+						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 13.5f, _weaponManager.playerTeam, _weaponManager);
+					}
+				}
+				_airborneElapsed = 0f;
+			}
+			_wasGrounded = Grounded;
+		}
+
+		private void PlayLocalStepClip(AudioClip clip, float volume, float pitch)
+		{
+			if (clip == null || _fxAudioSource == null) return;
+			_fxAudioSource.pitch = pitch;
+			_fxAudioSource.PlayOneShot(clip, volume);
+		}
+
+		private AudioClip PickFootstepClip()
+		{
+			if (FootstepAudioClips != null && FootstepAudioClips.Length > 0)
+			{
+				int idx = Random.Range(0, FootstepAudioClips.Length);
+				if (FootstepAudioClips[idx] != null) return FootstepAudioClips[idx];
+			}
+			return TacticalCombatFX.GetFallbackFootstepClip(_stepClipIndex++);
+		}
+
 		private void Move()
 		{
-			// set target speed based on crouch, sprint, or normal walk
+			bool buyFrozen = MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsBuyFreezeActive;
+			bool plantFrozen = _weaponManager != null && _weaponManager.IsPlanting;
+			bool movementLocked = buyFrozen || plantFrozen;
+			bool shiftHeld = !movementLocked && KerekeInput.IsHeld(GameAction.Stealth);
+
+			Vector2 rawMove = movementLocked ? Vector2.zero : KerekeInput.GetMoveVector();
+			if (!movementLocked && rawMove == Vector2.zero && _input != null && _input.analogMovement)
+			{
+				rawMove = _input.move;
+			}
+			bool hasMoveInput = rawMove != Vector2.zero;
+			IsStealthWalking = !_isCrouched && shiftHeld && hasMoveInput;
+
+			// Desplazamiento táctico estilo CS: correr normal hace ruido; Shift o agachado es sigilo silencioso
 			float targetSpeed = MoveSpeed;
 			if (_isCrouched)
 			{
 				targetSpeed = CrouchSpeed;
 			}
-			else if (_input != null && _input.sprint)
+			else if (shiftHeld)
 			{
-				targetSpeed = SprintSpeed;
+				targetSpeed = StealthWalkSpeed;
 			}
 
-			if (_input == null || _input.move == Vector2.zero) targetSpeed = 0.0f;
+			if (!hasMoveInput) targetSpeed = 0.0f;
 
 			// a reference to the players current horizontal velocity
 			float currentHorizontalSpeed = new Vector3(_controller.velocity.x, 0.0f, _controller.velocity.z).magnitude;
@@ -515,7 +815,7 @@ namespace StarterAssets
 			}
 
 			// normalise input direction
-			Vector2 moveInput = _input != null ? _input.move : Vector2.zero;
+			Vector2 moveInput = rawMove;
 			Vector3 inputDirection = new Vector3(moveInput.x, 0.0f, moveInput.y).normalized;
 
 			if (moveInput != Vector2.zero)
@@ -525,6 +825,25 @@ namespace StarterAssets
 
 			// move the player
 			_controller.Move(inputDirection.normalized * (_speed * Time.deltaTime) + new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+
+			// Pasos tácticos solo al correr en pie y sin sigilo (Shift)
+			if (Grounded && !_isCrouched && !shiftHeld && hasMoveInput && currentHorizontalSpeed > 3.1f)
+			{
+				_footstepDist += currentHorizontalSpeed * Time.deltaTime;
+				if (_footstepDist >= 2.0f)
+				{
+					_footstepDist = 0f;
+					PlayLocalStepClip(PickFootstepClip(), 0.42f, Random.Range(0.93f, 1.07f));
+					if (_weaponManager != null)
+					{
+						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 15.0f, _weaponManager.playerTeam, _weaponManager);
+					}
+				}
+			}
+			else
+			{
+				_footstepDist = 0f;
+			}
 
 			// Update humanoid animations on the character
 			if (_hasAnimator && AnimateCharacter)
@@ -549,9 +868,16 @@ namespace StarterAssets
 				}
 
 				// Jump
-				if (_input != null && _input.jump && _jumpTimeoutDelta <= 0.0f)
+				bool buyFrozen = MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsBuyFreezeActive;
+				bool plantFrozen = _weaponManager != null && _weaponManager.IsPlanting;
+				if (!buyFrozen && !plantFrozen && KerekeInput.WasPressedThisFrame(GameAction.Jump) && _jumpTimeoutDelta <= 0.0f)
 				{
 					_verticalVelocity = Mathf.Sqrt(JumpHeight * -2f * Gravity);
+					PlayLocalStepClip(JumpAudioClip != null ? JumpAudioClip : TacticalCombatFX.GetFallbackJumpClip(), 0.28f, Random.Range(0.96f, 1.05f));
+					if (_weaponManager != null)
+					{
+						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 9.0f, _weaponManager.playerTeam, _weaponManager);
+					}
 
 					if (_hasAnimator && AnimateCharacter)
 					{

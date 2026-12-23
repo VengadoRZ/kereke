@@ -1,15 +1,17 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+#if UNITY_EDITOR
 using UnityEditor;
+#endif
 public class MultiPerspectiveCamera : MonoBehaviour
 {
     //Alpha Creative
-    //Si te ha sido de utilidad el contenido únete a nuestra comunidad y suscribete
+    //Si te ha sido de utilidad el contenido ï¿½nete a nuestra comunidad y suscribete
     //Pd: Solo si quieres ;)
 
     public bool tPerson = true;
-    [Header("Objetivos de cámara")]
+    [Header("Objetivos de cï¿½mara")]
     public Transform tpTarget;
     public Transform fpTarget;
     [Header("Visibilidad de Jugador")]
@@ -23,7 +25,7 @@ public class MultiPerspectiveCamera : MonoBehaviour
     private Transform follow;
     private float defaultDistance;
     private float newDistance;
-    [Header("Ajustes de Cámara")]
+    [Header("Ajustes de Cï¿½mara")]
     public float maxDistace = 7f;
     public float minDistance = 2f;
     [Space(6)]

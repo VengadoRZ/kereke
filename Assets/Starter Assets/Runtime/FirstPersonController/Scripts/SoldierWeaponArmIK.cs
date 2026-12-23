@@ -18,6 +18,7 @@ namespace StarterAssets
             public Transform weaponBone;
             public Transform weaponChild;
             public int segment; // 1, 2 or 3
+            public int fingerOrder; // 0=Index, 1=Middle, 2=Ring, 3=Pinky
             public bool isThumb;
             public bool isIndex;
         }
@@ -58,7 +59,14 @@ namespace StarterAssets
         private ArmChain _rightArm;
         private string _bonePrefix = "mixamorig:";
         private readonly HashSet<SkinnedMeshRenderer> _filteredRenderers = new HashSet<SkinnedMeshRenderer>();
+        private readonly List<SkinnedMeshRenderer> _hiddenViewmodelRenderers = new List<SkinnedMeshRenderer>();
         private int _weaponSlot = 1;
+        private bool _isLegacyM4Fps;
+        private bool _isAkmFps;
+        private bool _isL96Fps;
+        private Renderer _akmBaseRend;
+        private Renderer _akmTriggerRend;
+        private Renderer _akmMagRend;
         private float _knifeGripWeight = 1f;
         private float _rifleReloadLift = 0f;
 
@@ -83,6 +91,7 @@ namespace StarterAssets
 
         public void RefreshCharacterSkin()
         {
+            if (_weaponManager == null) _weaponManager = GetComponent<WeaponManager>();
             Transform candidate = null;
             var swat = transform.Find("SWAT_Character");
             var sol = transform.Find("SOLDADO OBJ TEXTURAS");
@@ -109,6 +118,10 @@ namespace StarterAssets
             {
                 _bonePrefix = _soldadoRoot.Find("swat:Hips") != null ? "swat:" : "mixamorig:";
                 _soldierAnimator = _soldadoRoot.GetComponent<Animator>();
+                if (_soldierAnimator != null)
+                {
+                    _soldierAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                }
                 _spine = _soldadoRoot.Find($"{_bonePrefix}Hips/{_bonePrefix}Spine");
                 if (_spine != null) _spine1 = _spine.Find($"{_bonePrefix}Spine1");
                 if (_spine1 != null) _spine2 = _spine1.Find($"{_bonePrefix}Spine2");
@@ -134,6 +147,14 @@ namespace StarterAssets
                 RefreshWeaponBindings();
             }
 
+            for (int i = 0; i < _hiddenViewmodelRenderers.Count; i++)
+            {
+                if (_hiddenViewmodelRenderers[i] != null && _hiddenViewmodelRenderers[i].enabled)
+                {
+                    _hiddenViewmodelRenderers[i].enabled = false;
+                }
+            }
+
             if (_soldadoRoot == null || _currentWeaponObj == null || !_currentWeaponObj.activeInHierarchy)
                 return;
 
@@ -147,8 +168,21 @@ namespace StarterAssets
             EnsureWeaponWithinArmReach();
             Vector3 chestLow = _spine1 != null ? _spine1.position + transform.forward * 0.06f : transform.position + Vector3.up * 1.0f;
             Vector3 chestHigh = _spine2 != null ? _spine2.position + transform.forward * 0.08f : transform.position + Vector3.up * 1.3f;
-            ApplyArmIK(_leftArm, transform.right, transform.forward, chestLow, chestHigh, _weaponMainBone, _weaponSlot, _cameraTransform, _knifeGripWeight);
-            ApplyArmIK(_rightArm, transform.right, transform.forward, chestLow, chestHigh, _weaponMainBone, _weaponSlot, _cameraTransform, _knifeGripWeight);
+            bool isReloadingNow = false;
+            bool isInspectingNow = false;
+            Animator curWAnim = (_weaponManager != null && _weaponManager.CurrentWeapon != null)
+                ? _weaponManager.CurrentWeapon.weaponAnimator
+                : null;
+            if (curWAnim != null)
+            {
+                AnimatorStateInfo st = curWAnim.GetCurrentAnimatorStateInfo(0);
+                isReloadingNow = st.IsName("Reload") || (curWAnim.IsInTransition(0) && curWAnim.GetNextAnimatorStateInfo(0).IsName("Reload"));
+                isInspectingNow = st.IsName("Inspect") || (curWAnim.IsInTransition(0) && curWAnim.GetNextAnimatorStateInfo(0).IsName("Inspect"));
+            }
+            bool akmSteadyGrip = _isAkmFps && !isReloadingNow && !isInspectingNow;
+            bool akmReloadOrInspect = _isAkmFps && (isReloadingNow || isInspectingNow);
+            ApplyArmIK(_leftArm, transform.right, transform.forward, chestLow, chestHigh, _weaponMainBone, _weaponSlot, _cameraTransform, _knifeGripWeight, _isLegacyM4Fps && !isReloadingNow, akmSteadyGrip, akmReloadOrInspect, _akmBaseRend, _akmTriggerRend, _akmMagRend);
+            ApplyArmIK(_rightArm, transform.right, transform.forward, chestLow, chestHigh, _weaponMainBone, _weaponSlot, _cameraTransform, _knifeGripWeight, _isLegacyM4Fps && !isReloadingNow, akmSteadyGrip, akmReloadOrInspect, _akmBaseRend, _akmTriggerRend, _akmMagRend);
         }
 
         private void UpdateKnifeGripWeight()
@@ -209,7 +243,8 @@ namespace StarterAssets
 
             float ab = Vector3.Distance(reachChain.upper.position, reachChain.lower.position);
             float bc = Vector3.Distance(reachChain.lower.position, reachChain.hand.position);
-            float maxComfortReach = (ab + bc) * 0.88f;
+            float reachRatio = _weaponSlot == 2 ? 0.92f : 0.88f;
+            float maxComfortReach = (ab + bc) * reachRatio;
             if (maxComfortReach <= 0.1f) return;
 
             float currentDist = Vector3.Distance(reachChain.upper.position, reachChain.targetHand.position);
@@ -267,8 +302,8 @@ namespace StarterAssets
                 {
                     float downFactor = Mathf.Clamp01((pitch - 5f) / 70f);
                     float upFactor = Mathf.Clamp01((-pitch - 5f) / 60f);
-                    float crouchZ = isCrouched ? -0.07f : 0f;
-                    float crouchY = isCrouched ? -0.02f : 0f;
+                    float crouchZ = isCrouched ? (_weaponSlot == 2 ? -0.015f : -0.035f) : 0f;
+                    float crouchY = isCrouched ? -0.015f : 0f;
                     // Base FPS ergonomica: ligeramente abajo (-0.035) y atras (-0.06) para dar angulo natural al codo izquierdo;
                     // al mirar arriba adelantamos y bajamos el arma para que el antebrazo y hombro queden despejados por debajo de la camara.
                     Vector3 baseOffset = new Vector3(0.015f, -0.035f + crouchY, -0.06f + crouchZ);
@@ -287,12 +322,37 @@ namespace StarterAssets
                         float rifleZOffset = Mathf.Lerp(0.045f, -0.040f, _rifleReloadLift);
                         baseOffset += new Vector3(0f, 0.020f + 0.025f * _rifleReloadLift, rifleZOffset);
                     }
+                    else if (_weaponSlot == 2)
+                    {
+                        // Pistola (Mark 23): adelantar suavemente respecto a la camara para que ambas manos se vean limpias sin cruzar el nearClipPlane ni subir las mangas
+                        _rifleReloadLift = 0f;
+                        baseOffset += new Vector3(-0.005f, 0.008f, 0.090f);
+                    }
+                    else if (_weaponSlot == 5 || _weaponSlot == 6 || _weaponSlot == 7)
+                    {
+                        _rifleReloadLift = 0f;
+                        baseOffset += new Vector3(-0.015f, 0.032f, 0.075f);
+                    }
                     else
                     {
                         _rifleReloadLift = 0f;
                     }
                     Vector3 pitchOffset = new Vector3(0f, -0.02f * downFactor - 0.05f * upFactor, 0.24f * downFactor + 0.06f * upFactor);
-                    _weaponHolder.localPosition = _defaultWeaponHolderLocalPos + baseOffset + pitchOffset;
+                    Vector3 fireKickOffset = Vector3.zero;
+                    if ((_isAkmFps || _isL96Fps) && _weaponManager != null)
+                    {
+                        float dtShot = Time.time - _weaponManager.LastShotTime;
+                        float kickDur = _isL96Fps ? 0.18f : 0.12f;
+                        if (dtShot >= 0f && dtShot < kickDur)
+                        {
+                            float k = 1f - (dtShot / kickDur);
+                            k *= k;
+                            fireKickOffset = _isL96Fps
+                                ? new Vector3(0f, 0.008f * k, -0.042f * k)
+                                : new Vector3(0f, 0.004f * k, -0.026f * k);
+                        }
+                    }
+                    _weaponHolder.localPosition = _defaultWeaponHolderLocalPos + baseOffset + pitchOffset + fireKickOffset;
                 }
 
                 float crouchPitchOffset = isCrouched ? 4f : 0f;
@@ -319,7 +379,7 @@ namespace StarterAssets
             if (bodyTr == null) return;
 
             var smr = bodyTr.GetComponent<SkinnedMeshRenderer>();
-            if (smr == null || smr.sharedMesh == null || _filteredRenderers.Contains(smr)) return;
+            if (smr == null || smr.sharedMesh == null || !smr.sharedMesh.isReadable || _filteredRenderers.Contains(smr)) return;
 
             Mesh src = smr.sharedMesh;
             Transform[] bones = smr.bones;
@@ -390,41 +450,70 @@ namespace StarterAssets
             filtered.RecalculateBounds();
             smr.sharedMesh = filtered;
             smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            smr.updateWhenOffscreen = true;
             smr.enabled = true;
             _filteredRenderers.Add(smr);
         }
 
         private void RefreshWeaponBindings()
         {
+            if (_weaponManager == null) _weaponManager = GetComponent<WeaponManager>();
             _leftArm = null;
             _rightArm = null;
+            _hiddenViewmodelRenderers.Clear();
             _currentWeaponObj = (_weaponManager != null && _weaponManager.CurrentWeapon != null)
                 ? _weaponManager.CurrentWeapon.weaponObject
                 : null;
 
+            if (_weaponHolder == null && _currentWeaponObj != null && _currentWeaponObj.transform.parent != null)
+            {
+                _weaponHolder = _currentWeaponObj.transform.parent;
+                _defaultWeaponHolderLocalPos = _weaponHolder.localPosition;
+            }
+
             if (_soldadoRoot == null || _currentWeaponObj == null) return;
 
-            // Ocultar malla de brazos/manos propia del viewmodel (Hand_Mesh o malla con esqueleto completo de manos/brazos como Ch21_Eyelasshes)
             foreach (var smr in _currentWeaponObj.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 string n = smr.name.ToLower();
-                bool isViewmodelArmsMesh = n.Contains("hand") || n.Contains("eyelash") || (smr.bones != null && smr.bones.Length >= 20);
+                bool looksLikeGunPart = n.Contains("akm") || n.Contains("m16") || n.Contains("remington") || n.Contains("shotgun") ||
+                    n.Contains("l96") || n.Contains("scope") || n.Contains("mac") || n.Contains("suppressor") ||
+                    n.Contains("mag") || n.Contains("bullet") || n.Contains("gun") || n.Contains("rifle") ||
+                    n.Contains("body") || n.Contains("furniture") || n.Contains("mark23") || n.Contains("m4") ||
+                    n.Contains("slide") || n.Contains("barrel") || n.Contains("trigger") || n.Contains("receiver");
+                bool isViewmodelArmsMesh = !looksLikeGunPart &&
+                    (n.Contains("hand") || n.Contains("arm") || n.Contains("sleeve") || n.Contains("glove") || n.Contains("eyelash") || (smr.bones != null && smr.bones.Length >= 20));
                 if (isViewmodelArmsMesh)
                 {
                     smr.enabled = false;
+                    _hiddenViewmodelRenderers.Add(smr);
                 }
             }
 
             _weaponSlot = (_weaponManager == null || _weaponManager.CurrentWeapon == null)
                 ? 1
                 : _weaponManager.CurrentWeapon.slotNumber;
+            _isLegacyM4Fps = _currentWeaponObj != null && _currentWeaponObj.name == "M4_FPS";
+            _isAkmFps = _currentWeaponObj != null &&
+                (_currentWeaponObj.name.StartsWith("AK-47", System.StringComparison.OrdinalIgnoreCase) ||
+                 _currentWeaponObj.name.StartsWith("AKM", System.StringComparison.OrdinalIgnoreCase));
+            _isL96Fps = _currentWeaponObj != null &&
+                _currentWeaponObj.name.StartsWith("L96", System.StringComparison.OrdinalIgnoreCase);
+            var akmBaseT = _isAkmFps ? FindChildRecursive(_currentWeaponObj.transform, "akm_base") : null;
+            var akmTrigT = _isAkmFps ? FindChildRecursive(_currentWeaponObj.transform, "akm_trigger") : null;
+            var akmMagT = _isAkmFps ? FindChildRecursive(_currentWeaponObj.transform, "akm_magazine") : null;
+            _akmBaseRend = akmBaseT != null ? akmBaseT.GetComponent<Renderer>() : null;
+            _akmTriggerRend = akmTrigT != null ? akmTrigT.GetComponent<Renderer>() : null;
+            _akmMagRend = akmMagT != null ? akmMagT.GetComponent<Renderer>() : null;
 
             _leftArm = BuildArmChain(true);
             _rightArm = BuildArmChain(false);
             _weaponMainBone = FindChildRecursive(_currentWeaponObj.transform, "Main_j")
                 ?? FindChildRecursive(_currentWeaponObj.transform, "main_j")
+                ?? FindChildRecursive(_currentWeaponObj.transform, "akm_base")
                 ?? FindChildRecursive(_currentWeaponObj.transform, "Navaja")
-                ?? FindChildRecursive(_currentWeaponObj.transform, "C4_Main");
+                ?? FindChildRecursive(_currentWeaponObj.transform, "C4_Main")
+                ?? FindChildRecursive(_currentWeaponObj.transform, "Grenade_Main");
         }
 
         private ArmChain BuildArmChain(bool isLeft)
@@ -439,10 +528,13 @@ namespace StarterAssets
             Transform sHand = sLower != null ? sLower.Find($"{_bonePrefix}{side}Hand") : null;
             if (sLower == null || sHand == null) return null;
 
-            if (_weaponSlot == 4)
+            if (_weaponSlot == 4 || _weaponSlot == 5 || _weaponSlot == 6 || _weaponSlot == 7)
             {
-                Transform c4Main = FindChildRecursive(_currentWeaponObj.transform, "C4_Main");
-                Transform c4Hand = FindChildRecursive(_currentWeaponObj.transform, isLeft ? "C4_LeftHand" : "C4_RightHand");
+                bool isGrenadeSlot = (_weaponSlot == 5 || _weaponSlot == 6 || _weaponSlot == 7);
+                Transform c4Main = FindChildRecursive(_currentWeaponObj.transform, isGrenadeSlot ? "Grenade_Main" : "C4_Main");
+                Transform c4Hand = FindChildRecursive(_currentWeaponObj.transform, isGrenadeSlot
+                    ? (isLeft ? "Grenade_LeftHand" : "Grenade_RightHand")
+                    : (isLeft ? "C4_LeftHand" : "C4_RightHand"));
                 if (c4Main == null || c4Hand == null) return null;
 
                 var c4Chain = new ArmChain
@@ -493,34 +585,34 @@ namespace StarterAssets
                 return c4Chain;
             }
 
-            Transform wUpper = FindChildRecursive(_currentWeaponObj.transform, $"{side}Arm")
-                ?? FindChildRecursive(_currentWeaponObj.transform, $"{side}Arm1")
-                ?? FindChildRecursive(_currentWeaponObj.transform, $"mixamorig:{side}Arm");
+            Transform wUpper = FindArmBoneFlexible(_currentWeaponObj.transform, isLeft, "arm");
             Transform wLower = wUpper != null
-                ? (FindChildRecursive(wUpper, $"{side}ForeArm")
-                    ?? FindChildRecursive(wUpper, $"{side}ForeArm1")
-                    ?? FindChildRecursive(wUpper, $"mixamorig:{side}ForeArm"))
+                ? FindArmBoneFlexible(wUpper, isLeft, "forearm")
+                : FindArmBoneFlexible(_currentWeaponObj.transform, isLeft, "forearm");
+            Transform wHand = wLower != null
+                ? FindArmBoneFlexible(wLower, isLeft, "hand")
                 : null;
-            Transform wHand = null;
-            if (wLower != null)
-            {
-                wHand = FindChildRecursive(wLower, $"{side}Hand")
-                    ?? FindChildRecursive(wLower, $"{side}Hand1")
-                    ?? FindChildRecursive(wLower, $"mixamorig:{side}Hand");
-            }
             if (wHand == null)
             {
-                // En rigs exportados con IK (ej. mariposa.fbx), la mano esta bajo IK_Hand_l/r en lugar de ForeArm
-                wHand = FindChildRecursive(_currentWeaponObj.transform, $"mixamorig:{side}Hand")
-                    ?? FindChildRecursive(_currentWeaponObj.transform, $"{side}Hand")
-                    ?? FindChildRecursive(_currentWeaponObj.transform, $"{side}Hand1");
+                wHand = FindArmBoneFlexible(_currentWeaponObj.transform, isLeft, "hand");
             }
 
             if (sLower == null || sHand == null || wUpper == null || wLower == null || wHand == null)
                 return null;
 
-            string wFingerPrefix = wHand.name.StartsWith("mixamorig:") ? $"mixamorig:{side}Hand" : $"{side}Hand";
-            string wFingerSuffix = (!wHand.name.StartsWith("mixamorig:") && wHand.name.EndsWith("1")) ? "_1" : string.Empty;
+            string wFingerPrefix;
+            string wFingerSuffix;
+            if (wHand.name.StartsWith("L_", System.StringComparison.OrdinalIgnoreCase) ||
+                wHand.name.StartsWith("R_", System.StringComparison.OrdinalIgnoreCase))
+            {
+                wFingerPrefix = isLeft ? "L_" : "R_";
+                wFingerSuffix = string.Empty;
+            }
+            else
+            {
+                wFingerPrefix = wHand.name.StartsWith("mixamorig:") ? $"mixamorig:{side}Hand" : $"{side}Hand";
+                wFingerSuffix = (!wHand.name.StartsWith("mixamorig:") && wHand.name.EndsWith("1")) ? "_1" : string.Empty;
+            }
 
             var chain = new ArmChain
             {
@@ -536,6 +628,7 @@ namespace StarterAssets
                 sPnk1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandPinky1"),
                 sMid1 = FindChildRecursive(sHand, $"{_bonePrefix}{side}HandMiddle1"),
                 wMid1 = FindChildRecursive(wHand, $"{wFingerPrefix}Middle1{wFingerSuffix}")
+                    ?? FindChildRecursive(wHand, $"{wFingerPrefix}middle1{wFingerSuffix}")
             };
 
             if (TryComputeHandFrame(sHand, $"{_bonePrefix}{side}Hand", string.Empty, out Quaternion sWorldFrame) &&
@@ -547,30 +640,46 @@ namespace StarterAssets
             }
 
             string[] fingerNames = { "Index", "Middle", "Ring", "Pinky", "Thumb" };
-            foreach (string fname in fingerNames)
+            for (int fIdx = 0; fIdx < fingerNames.Length; fIdx++)
             {
+                string fname = fingerNames[fIdx];
+                string wFname = fname;
+                if (wFingerPrefix == "L_" || wFingerPrefix == "R_")
+                {
+                    if (fname == "Index" && FindChildRecursive(wHand, $"{wFingerPrefix}Index1") == null &&
+                        FindChildRecursive(wHand, $"{wFingerPrefix}point1") != null)
+                    {
+                        wFname = "point";
+                    }
+                    else if (fname == "Pinky" && FindChildRecursive(wHand, $"{wFingerPrefix}Pinky1") == null &&
+                        FindChildRecursive(wHand, $"{wFingerPrefix}pink1") != null)
+                    {
+                        wFname = "pink";
+                    }
+                }
                 for (int seg = 1; seg <= 3; seg++)
                 {
                     string sBoneName = $"{_bonePrefix}{side}Hand{fname}{seg}";
                     string sNextName = seg < 3 ? $"{_bonePrefix}{side}Hand{fname}{seg + 1}" : $"{_bonePrefix}{side}Hand{fname}4";
-                    string wBoneName = $"{wFingerPrefix}{fname}{seg}{wFingerSuffix}";
-                    string wNextName = $"{wFingerPrefix}{fname}{seg + 1}{wFingerSuffix}";
+                    string wBoneName = $"{wFingerPrefix}{wFname}{seg}{wFingerSuffix}";
+                    string wNextName = $"{wFingerPrefix}{wFname}{seg + 1}{wFingerSuffix}";
 
                     Transform sb = FindChildRecursive(sHand, sBoneName);
                     Transform sc = sb != null ? FindChildRecursive(sb, sNextName) : null;
-                    Transform wb = FindChildRecursive(wHand, wBoneName);
+                    Transform wb = FindChildRecursive(wHand, wBoneName, ignoreCase: true);
                     Transform wc = null;
                     if (wb != null)
                     {
-                        wc = FindChildRecursive(wb, wNextName);
+                        wc = FindChildRecursive(wb, wNextName, ignoreCase: true);
                         if (wc == null && seg == 3)
                         {
                             // Rigs exportados de Blender (ej. mariposa.fbx) nombran la punta distal como *3_end en vez de *4
-                            wc = FindChildRecursive(wb, $"{wFingerPrefix}{fname}3_end{wFingerSuffix}");
+                            wc = FindChildRecursive(wb, $"{wFingerPrefix}{wFname}3_end{wFingerSuffix}", ignoreCase: true)
+                                ?? (wb.childCount > 0 ? wb.GetChild(0) : null);
                         }
                     }
 
-                    if (sb != null && sc != null && wb != null && wc != null)
+                    if (sb != null && sc != null && wb != null && (wc != null || seg == 3))
                     {
                         chain.fingers.Add(new FingerPair
                         {
@@ -579,6 +688,7 @@ namespace StarterAssets
                             weaponBone = wb,
                             weaponChild = wc,
                             segment = seg,
+                            fingerOrder = fIdx,
                             isThumb = (fname == "Thumb"),
                             isIndex = (fname == "Index")
                         });
@@ -589,11 +699,51 @@ namespace StarterAssets
             return chain;
         }
 
+        private static Transform FindArmBoneFlexible(Transform root, bool isLeft, string part)
+        {
+            if (root == null) return null;
+            string sideFull = isLeft ? "left" : "right";
+            string sideShort = isLeft ? "_l" : "_r";
+            string sidePrefix = isLeft ? "l_" : "r_";
+            string sideSpace = isLeft ? " l " : " r ";
+
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                string n = all[i].name.ToLowerInvariant();
+                if (n.Contains("index") || n.Contains("middle") || n.Contains("ring") || n.Contains("pinky") || n.Contains("thumb") || n.Contains("ik"))
+                {
+                    continue;
+                }
+                bool isSide = n.Contains(sideFull) || n.EndsWith(sideShort) || n.StartsWith(sidePrefix) || n.Contains(sideSpace) ||
+                    n.Contains($".{(isLeft ? "l" : "r")}");
+                if (!isSide) continue;
+
+                if (part == "arm" && (n.Contains("upperarm") || (n.Contains("arm") && !n.Contains("forearm") && !n.Contains("lowerarm"))))
+                {
+                    return all[i];
+                }
+                if (part == "forearm" && (n.Contains("forearm") || n.Contains("lowerarm") || n.Contains("elbow")))
+                {
+                    return all[i];
+                }
+                if (part == "hand" && (n.Contains("hand") || n.Contains("wrist")))
+                {
+                    return all[i];
+                }
+            }
+            return null;
+        }
+
         private static bool TryComputeHandFrame(Transform hand, string prefix, string suffix, out Quaternion frame)
         {
-            Transform mid = FindChildRecursive(hand, prefix + "Middle1" + suffix);
-            Transform idx = FindChildRecursive(hand, prefix + "Index1" + suffix);
-            Transform pnk = FindChildRecursive(hand, prefix + "Pinky1" + suffix);
+            Transform mid = FindChildRecursive(hand, prefix + "Middle1" + suffix)
+                ?? FindChildRecursive(hand, prefix + "middle1" + suffix);
+            Transform idx = FindChildRecursive(hand, prefix + "Index1" + suffix)
+                ?? FindChildRecursive(hand, prefix + "point1" + suffix);
+            Transform pnk = FindChildRecursive(hand, prefix + "Pinky1" + suffix)
+                ?? FindChildRecursive(hand, prefix + "pinky1" + suffix)
+                ?? FindChildRecursive(hand, prefix + "pink1" + suffix);
 
             if (mid == null || idx == null || pnk == null)
             {
@@ -614,7 +764,34 @@ namespace StarterAssets
             return true;
         }
 
-        private static void ApplyArmIK(ArmChain chain, Vector3 playerRight, Vector3 playerForward, Vector3 chestLow, Vector3 chestHigh, Transform weaponMain, int weaponSlot, Transform camTransform, float knifeGripWeight)
+        private static Vector3 GetRendererLocalCenterWorld(Renderer rend)
+        {
+            if (rend == null) return Vector3.zero;
+            var mf = rend.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null)
+            {
+                return rend.transform.TransformPoint(mf.sharedMesh.bounds.center);
+            }
+            return rend.bounds.center;
+        }
+
+        private static Vector3 ComputeAkmHandguardCenter(Transform weaponMain, Vector3 gunRight, Vector3 gunUp, Vector3 gunFwd, Renderer baseRend, Renderer trigRend, Renderer magRend)
+        {
+            Vector3 refOrigin = weaponMain.position;
+            Vector3 baseCenter = baseRend != null ? GetRendererLocalCenterWorld(baseRend) : refOrigin;
+            Vector3 magCenter = magRend != null ? GetRendererLocalCenterWorld(magRend) : (baseCenter + gunFwd * 0.03f);
+            Vector3 trigCenter = trigRend != null ? GetRendererLocalCenterWorld(trigRend) : (magCenter - gunFwd * 0.14f);
+
+            // Eje lateral (X) y vertical (Y) tomados del centro real del cuerpo/guardamanos (akm_base),
+            // y profundidad (Z) justo delante del cargador sobre la madera inferior del AKM.
+            float xCenter = Vector3.Dot(baseCenter - refOrigin, gunRight);
+            float yCenter = Vector3.Dot(baseCenter - refOrigin, gunUp) - 0.018f;
+            float zHandguard = Mathf.Max(Vector3.Dot(magCenter - refOrigin, gunFwd) + 0.095f,
+                                         Vector3.Dot(trigCenter - refOrigin, gunFwd) + 0.22f);
+            return refOrigin + gunRight * xCenter + gunUp * yCenter + gunFwd * zHandguard;
+        }
+
+        private static void ApplyArmIK(ArmChain chain, Vector3 playerRight, Vector3 playerForward, Vector3 chestLow, Vector3 chestHigh, Transform weaponMain, int weaponSlot, Transform camTransform, float knifeGripWeight, bool isLegacyM4Fps, bool akmSteadyGrip, bool akmReloadOrInspect, Renderer akmBaseRend, Renderer akmTrigRend, Renderer akmMagRend)
         {
             if (chain == null || chain.targetHand == null) return;
 
@@ -629,10 +806,43 @@ namespace StarterAssets
             bool isRifle = (weaponSlot == 1);
             bool isPistol = (weaponSlot == 2);
             bool isC4 = (weaponSlot == 4 && weaponMain != null);
+            bool isGrenade = ((weaponSlot == 5 || weaponSlot == 6 || weaponSlot == 7) && weaponMain != null);
 
             Vector3 targetPos = chain.targetHand.position;
             bool leftHandHoldingHandguard = false;
-            if (weaponMain != null)
+            Vector3 akmGunFwd = Vector3.forward, akmGunUp = Vector3.up, akmGunRight = Vector3.right;
+            bool useAkmCustomGrip = isRifle && akmSteadyGrip && weaponMain != null;
+            bool isAkmReloadOrInspect = isRifle && akmReloadOrInspect && weaponMain != null;
+
+            if (useAkmCustomGrip || isAkmReloadOrInspect)
+            {
+                // En akm_base: forward = cañón, up = alza superior (opuesto al cargador)
+                akmGunFwd = weaponMain.forward.normalized;
+                akmGunUp = weaponMain.up.normalized;
+                akmGunRight = Vector3.Cross(akmGunUp, akmGunFwd).normalized;
+
+                if (chain.isLeft)
+                {
+                    if (useAkmCustomGrip)
+                    {
+                        Vector3 hgCenter = ComputeAkmHandguardCenter(weaponMain, akmGunRight, akmGunUp, akmGunFwd, akmBaseRend, akmTrigRend, akmMagRend);
+                        targetPos = hgCenter - akmGunRight * 0.042f - akmGunUp * 0.036f - akmGunFwd * 0.018f;
+                        leftHandHoldingHandguard = true;
+                    }
+                    else
+                    {
+                        // Durante recarga del AK-47: respetar L_wrist (cargador/cerrojo) con leve holgura lateral para no hundirse en la madera/cargador
+                        targetPos = chain.targetHand.position - akmGunRight * 0.008f - akmGunUp * 0.010f;
+                    }
+                }
+                else
+                {
+                    // Mano derecha: mantener el desplazamiento exterior en reposo y recarga para que nunca traspase el cuerpo/culata del AK-47
+                    float rOut = isAkmReloadOrInspect ? 0.038f : 0.032f;
+                    targetPos = chain.targetHand.position + akmGunRight * rOut - akmGunFwd * 0.028f - akmGunUp * 0.014f;
+                }
+            }
+            else if (weaponMain != null)
             {
                 if (isRifle)
                 {
@@ -701,6 +911,17 @@ namespace StarterAssets
                 {
                     Vector3 c4Inward = chain.isLeft ? weaponMain.right : -weaponMain.right;
                     targetPos -= c4Inward * 0.014f;
+                }
+                else if (isGrenade)
+                {
+                    if (!chain.isLeft)
+                    {
+                        targetPos += weaponMain.right * 0.004f - weaponMain.up * 0.004f;
+                    }
+                    else
+                    {
+                        targetPos -= weaponMain.right * 0.006f + weaponMain.up * 0.004f;
+                    }
                 }
             }
 
@@ -798,10 +1019,13 @@ namespace StarterAssets
             if (camTransform != null)
             {
                 Vector3 camRel = camTransform.InverseTransformPoint(newBPos);
-                if (camRel.y > -0.20f && camRel.z > -0.20f && Mathf.Abs(camRel.x) < 0.26f)
+                float clearWeight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.24f, -0.14f, camRel.y))
+                                  * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.24f, -0.12f, camRel.z))
+                                  * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.28f, 0.16f, Mathf.Abs(camRel.x)));
+                if (clearWeight > 0.001f)
                 {
                     Vector3 clearDir = (camDown * 0.80f + sideSign * 0.60f).normalized;
-                    Vector3 desiredB = newBPos + clearDir * 0.25f;
+                    Vector3 desiredB = newBPos + clearDir * (0.25f * clearWeight);
                     Vector3 radialPerp = Vector3.ProjectOnPlane(desiredB - aPos, dirAC);
                     if (radialPerp.sqrMagnitude > 1e-6f)
                     {
@@ -830,12 +1054,35 @@ namespace StarterAssets
             Quaternion desiredHandRot = chain.hasHandFrame
                 ? chain.targetHand.rotation * chain.weaponHandLocalFrame * Quaternion.Inverse(chain.soldierHandLocalFrame)
                 : chain.targetHand.rotation;
-            if (isC4 && chain.hasHandFrame)
+            if (useAkmCustomGrip && chain.hasHandFrame && chain.isLeft)
+            {
+                // LeftHand frame: palma horizontal debajo del guardamanos mirando hacia arriba-derecha (+gunUp + gunRight)
+                Vector3 gFwd = (akmGunRight * 0.78f + akmGunUp * 0.14f + akmGunFwd * 0.60f).normalized;
+                Vector3 gDorsum = (-akmGunUp * 0.90f - akmGunRight * 0.44f);
+                Vector3 gUp = Vector3.ProjectOnPlane(gDorsum, gFwd).normalized;
+                desiredHandRot = Quaternion.LookRotation(gFwd, gUp) * Quaternion.Inverse(chain.soldierHandLocalFrame);
+            }
+            else if (isC4 && chain.hasHandFrame)
             {
                 Vector3 gripInward = chain.isLeft ? weaponMain.right : -weaponMain.right;
                 Vector3 gripFwd = (-weaponMain.up * 0.94f + weaponMain.forward * 0.34f).normalized;
                 Vector3 frameUp = chain.isLeft ? -gripInward : gripInward;
                 desiredHandRot = Quaternion.LookRotation(gripFwd, frameUp) * Quaternion.Inverse(chain.soldierHandLocalFrame);
+            }
+            else if (isGrenade && chain.hasHandFrame)
+            {
+                if (!chain.isLeft)
+                {
+                    Vector3 gripInward = -weaponMain.right;
+                    Vector3 gripFwd = (weaponMain.forward * 0.45f + weaponMain.up * 0.89f).normalized;
+                    desiredHandRot = Quaternion.LookRotation(gripFwd, gripInward) * Quaternion.Inverse(chain.soldierHandLocalFrame);
+                }
+                else
+                {
+                    Vector3 gripInward = weaponMain.right;
+                    Vector3 gripFwd = (weaponMain.forward * 0.60f + weaponMain.up * 0.80f).normalized;
+                    desiredHandRot = Quaternion.LookRotation(gripFwd, -gripInward) * Quaternion.Inverse(chain.soldierHandLocalFrame);
+                }
             }
             else if (weaponSlot == 3 && !chain.isLeft && chain.hasHandFrame && knifeGripWeight > 0.001f)
             {
@@ -860,36 +1107,75 @@ namespace StarterAssets
             }
 
             // Alinear cada falange de los dedos en orden jerarquico (1 -> 2 -> 3)
+            Vector3 handFwd = Vector3.zero;
+            Vector3 handAcross = Vector3.zero;
             Vector3 curlAxis = Vector3.zero;
+            Vector3 handPalmDir = Vector3.zero;
             if (chain.sIdx1 != null && chain.sPnk1 != null && chain.sMid1 != null)
             {
-                Vector3 handFwd = (chain.sMid1.position - chain.hand.position).normalized;
-                Vector3 across = (chain.sIdx1.position - chain.sPnk1.position).normalized;
-                // En Mixamo LeftHand, Cross(handFwd, across) apunta al dorso/exterior; el eje que cierra los dedos hacia la palma es +/- across
-                // Verificamos con el pulgar/mano del arma hacia donde doblan las falanges reales
-                curlAxis = chain.isLeft ? across : -across;
+                handFwd = (chain.sMid1.position - chain.hand.position).normalized;
+                handAcross = (chain.sIdx1.position - chain.sPnk1.position).normalized;
+                // En Mixamo LeftHand, Cross(handFwd, handAcross) apunta al dorso; en RightHand apunta a la palma.
+                curlAxis = chain.isLeft ? handAcross : -handAcross;
+                handPalmDir = (chain.isLeft ? -1f : 1f) * Vector3.Cross(handFwd, handAcross).normalized;
             }
 
             for (int i = 0; i < chain.fingers.Count; i++)
             {
                 var fp = chain.fingers[i];
-                if (isC4 && chain.hasHandFrame)
+                if ((isC4 || isGrenade) && chain.hasHandFrame)
                 {
-                    AlignC4Finger(fp, chain);
-                    ProjectPhalanxOutsideC4(fp, chain.isLeft, weaponMain);
+                    if (isC4)
+                    {
+                        AlignC4Finger(fp, chain);
+                        ProjectPhalanxOutsideC4(fp, chain.isLeft, weaponMain);
+                    }
+                    else
+                    {
+                        AlignGrenadeFinger(fp, chain);
+                    }
                     continue;
                 }
-                if (fp.weaponBone == null || fp.weaponChild == null) continue;
+                if (useAkmCustomGrip)
+                {
+                    AlignAkmIdleGripFinger(fp, chain);
+                    continue;
+                }
+                if (akmReloadOrInspect)
+                {
+                    AlignAkmReloadFinger(fp, chain);
+                    continue;
+                }
+                if (fp.weaponBone == null) continue;
+                if (fp.weaponChild == null)
+                {
+                    continue;
+                }
                 Vector3 sDir = fp.soldierChild.position - fp.soldierBone.position;
                 Vector3 wDir = fp.weaponChild.position - fp.weaponBone.position;
                 if (sDir.sqrMagnitude > 1e-8f && wDir.sqrMagnitude > 1e-8f)
                 {
-                    fp.soldierBone.rotation = Quaternion.FromToRotation(sDir.normalized, wDir.normalized) * fp.soldierBone.rotation;
+                    if (!fp.isThumb && !isLegacyM4Fps && curlAxis.sqrMagnitude > 1e-5f)
+                    {
+                        // Proyectar al plano anatómico de flexión para evitar que las falanges se doblen de lado o hacia atrás durante la recarga
+                        Vector3 sProj = Vector3.ProjectOnPlane(sDir, curlAxis);
+                        Vector3 wProj = Vector3.ProjectOnPlane(wDir, curlAxis);
+                        if (sProj.sqrMagnitude > 1e-7f && wProj.sqrMagnitude > 1e-7f)
+                        {
+                            float deltaAngle = Vector3.SignedAngle(sProj.normalized, wProj.normalized, curlAxis);
+                            deltaAngle = Mathf.Clamp(deltaAngle, -22f, 88f);
+                            fp.soldierBone.rotation = Quaternion.AngleAxis(deltaAngle, curlAxis) * fp.soldierBone.rotation;
+                        }
+                    }
+                    else
+                    {
+                        fp.soldierBone.rotation = Quaternion.FromToRotation(sDir.normalized, wDir.normalized) * fp.soldierBone.rotation;
+                    }
 
                     if (curlAxis.sqrMagnitude > 1e-5f)
                     {
                         float extraCurl = 0f;
-                        if (isRifle)
+                        if (isRifle && isLegacyM4Fps)
                         {
                             if (chain.isLeft)
                             {
@@ -978,6 +1264,167 @@ namespace StarterAssets
                         AlignButterflyKnifeFinger(fp, chain, knifeGripWeight);
                     }
                 }
+            }
+        }
+
+        private static void AlignAkmIdleGripFinger(FingerPair fp, ArmChain chain)
+        {
+            if (fp.soldierBone == null) return;
+
+            float sideSign = chain.isLeft ? -1f : 1f;
+            string bName = fp.soldierBone.name;
+            bool isSwatRig = bName.StartsWith("swat:");
+            float fingerSpread = fp.isIndex ? 4f : (bName.IndexOf("Middle", System.StringComparison.OrdinalIgnoreCase) >= 0 ? 1f : (bName.IndexOf("Ring", System.StringComparison.OrdinalIgnoreCase) >= 0 ? -2f : -5f));
+
+            if (isSwatRig)
+            {
+                float curlSign = chain.isLeft ? 1f : -1f;
+                if (fp.isThumb)
+                {
+                    if (chain.isLeft)
+                    {
+                        if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(8f, 14f * sideSign, 10f * curlSign);
+                        else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 12f * curlSign);
+                        else fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 8f * curlSign);
+                    }
+                    else
+                    {
+                        if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(14f, 14f * sideSign, 20f * curlSign);
+                        else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 20f * curlSign);
+                        else fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 16f * curlSign);
+                    }
+                }
+                else
+                {
+                    float curlZ = chain.isLeft
+                        ? (fp.segment == 1 ? 22f : (fp.segment == 2 ? 52f : 36f))
+                        : (fp.isIndex
+                            ? (fp.segment == 1 ? 24f : (fp.segment == 2 ? 46f : 34f))
+                            : (fp.segment == 1 ? 38f : (fp.segment == 2 ? 68f : 52f)));
+                    float spreadY = fp.segment == 1 ? (fingerSpread * sideSign) : 0f;
+                    fp.soldierBone.localRotation = Quaternion.Euler(0f, spreadY, curlZ * curlSign);
+                }
+                return;
+            }
+
+            if (fp.isThumb)
+            {
+                if (chain.isLeft)
+                {
+                    if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(8f, 12f * sideSign, 10f * sideSign);
+                    else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(12f, 0f, 0f);
+                    else fp.soldierBone.localRotation = Quaternion.Euler(8f, 0f, 0f);
+                }
+                else
+                {
+                    if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(14f, 8f * sideSign, 22f * sideSign);
+                    else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(20f, 0f, 0f);
+                    else fp.soldierBone.localRotation = Quaternion.Euler(16f, 0f, 0f);
+                }
+            }
+            else
+            {
+                float curlX = chain.isLeft
+                    ? (fp.segment == 1 ? 22f : (fp.segment == 2 ? 52f : 36f))
+                    : (fp.isIndex
+                        ? (fp.segment == 1 ? 24f : (fp.segment == 2 ? 46f : 34f))
+                        : (fp.segment == 1 ? 38f : (fp.segment == 2 ? 68f : 52f)));
+                float spreadZ = fp.segment == 1 ? (fingerSpread * -sideSign) : 0f;
+                fp.soldierBone.localRotation = Quaternion.Euler(curlX, 0f, spreadZ);
+            }
+        }
+
+        private static void AlignAkmReloadFinger(FingerPair fp, ArmChain chain)
+        {
+            if (fp.soldierBone == null) return;
+
+            float sideSign = chain.isLeft ? -1f : 1f;
+            string bName = fp.soldierBone.name;
+            bool isSwatRig = bName.StartsWith("swat:");
+            float fingerSpread = fp.isIndex ? 3f : (bName.IndexOf("Middle", System.StringComparison.OrdinalIgnoreCase) >= 0 ? 0f : (bName.IndexOf("Ring", System.StringComparison.OrdinalIgnoreCase) >= 0 ? -2f : -4f));
+
+            if (isSwatRig)
+            {
+                float curlSign = chain.isLeft ? 1f : -1f;
+                if (fp.isThumb)
+                {
+                    if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(14f, 14f * sideSign, 20f * curlSign);
+                    else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 20f * curlSign);
+                    else fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 16f * curlSign);
+                }
+                else
+                {
+                    float curlZ = chain.isLeft
+                        ? (fp.segment == 1 ? 26f : (fp.segment == 2 ? 50f : 38f))
+                        : (fp.isIndex
+                            ? (fp.segment == 1 ? 24f : (fp.segment == 2 ? 48f : 36f))
+                            : (fp.segment == 1 ? 38f : (fp.segment == 2 ? 68f : 52f)));
+                    float spreadY = fp.segment == 1 ? (fingerSpread * sideSign) : 0f;
+                    fp.soldierBone.localRotation = Quaternion.Euler(0f, spreadY, curlZ * curlSign);
+                }
+                return;
+            }
+
+            if (fp.isThumb)
+            {
+                if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(14f, 8f * sideSign, 22f * sideSign);
+                else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(20f, 0f, 0f);
+                else fp.soldierBone.localRotation = Quaternion.Euler(16f, 0f, 0f);
+            }
+            else
+            {
+                float curlX = chain.isLeft
+                    ? (fp.segment == 1 ? 26f : (fp.segment == 2 ? 50f : 38f))
+                    : (fp.isIndex
+                        ? (fp.segment == 1 ? 24f : (fp.segment == 2 ? 48f : 36f))
+                        : (fp.segment == 1 ? 38f : (fp.segment == 2 ? 68f : 52f)));
+                float spreadZ = fp.segment == 1 ? (fingerSpread * -sideSign) : 0f;
+                fp.soldierBone.localRotation = Quaternion.Euler(curlX, 0f, spreadZ);
+            }
+        }
+
+        private static void AlignGrenadeFinger(FingerPair fp, ArmChain chain)
+        {
+            if (fp.soldierBone == null) return;
+
+            float sideSign = chain.isLeft ? -1f : 1f;
+            string bName = fp.soldierBone.name;
+            bool isSwatRig = bName.StartsWith("swat:");
+            float fingerSpread = fp.isIndex ? 3f : (bName.Contains("Middle") ? 0f : (bName.Contains("Ring") ? -2f : -4f));
+
+            if (isSwatRig)
+            {
+                float curlSign = chain.isLeft ? 1f : -1f;
+                if (fp.isThumb)
+                {
+                    if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(14f, 16f * sideSign, 24f * curlSign);
+                    else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 22f * curlSign);
+                    else fp.soldierBone.localRotation = Quaternion.Euler(0f, 0f, 18f * curlSign);
+                }
+                else
+                {
+                    float curlZ = chain.isLeft
+                        ? (fp.isIndex ? (fp.segment == 1 ? 26f : (fp.segment == 2 ? 42f : 34f)) : (fp.segment == 1 ? 36f : (fp.segment == 2 ? 64f : 48f)))
+                        : (fp.segment == 1 ? 42f : (fp.segment == 2 ? 74f : 56f));
+                    float spreadY = fp.segment == 1 ? (fingerSpread * sideSign) : 0f;
+                    fp.soldierBone.localRotation = Quaternion.Euler(0f, spreadY, curlZ * curlSign);
+                }
+                return;
+            }
+
+            if (fp.isThumb)
+            {
+                if (fp.segment == 1) fp.soldierBone.localRotation = Quaternion.Euler(16f, 8f * sideSign, 26f * sideSign);
+                else if (fp.segment == 2) fp.soldierBone.localRotation = Quaternion.Euler(22f, 0f, 0f);
+                else fp.soldierBone.localRotation = Quaternion.Euler(18f, 0f, 0f);
+            }
+            else
+            {
+                float curlX = chain.isLeft
+                    ? (fp.isIndex ? (fp.segment == 1 ? 26f : (fp.segment == 2 ? 42f : 34f)) : (fp.segment == 1 ? 36f : (fp.segment == 2 ? 64f : 48f)))
+                    : (fp.segment == 1 ? 42f : (fp.segment == 2 ? 74f : 56f));
+                float spreadZ = fp.segment == 1 ? (fingerSpread * -sideSign) : 0f;
+                fp.soldierBone.localRotation = Quaternion.Euler(curlX, 0f, spreadZ);
             }
         }
 
@@ -1254,13 +1701,16 @@ namespace StarterAssets
             }
         }
 
-        private static Transform FindChildRecursive(Transform root, string targetName)
+        private static Transform FindChildRecursive(Transform root, string targetName, bool ignoreCase = false)
         {
             if (root == null) return null;
-            if (root.name == targetName) return root;
+            System.StringComparison cmp = ignoreCase
+                ? System.StringComparison.OrdinalIgnoreCase
+                : System.StringComparison.Ordinal;
+            if (string.Equals(root.name, targetName, cmp)) return root;
             for (int i = 0; i < root.childCount; i++)
             {
-                Transform res = FindChildRecursive(root.GetChild(i), targetName);
+                Transform res = FindChildRecursive(root.GetChild(i), targetName, ignoreCase);
                 if (res != null) return res;
             }
             return null;
