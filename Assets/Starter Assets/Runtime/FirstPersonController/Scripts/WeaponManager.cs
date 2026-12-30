@@ -165,31 +165,30 @@ namespace StarterAssets
             ? 0f
             : Mathf.Clamp01(Mathf.Pow(_flashBlindTimer / _flashBlindDuration, 0.65f));
 
-        public bool HasHEGrenade
+        public bool BoughtHEThisRound => _boughtHEThisRound;
+        public bool BoughtFlashThisRound => _boughtFlashThisRound;
+        public bool BoughtSmokeThisRound => _boughtSmokeThisRound;
+        private bool _boughtHEThisRound;
+        private bool _boughtFlashThisRound;
+        private bool _boughtSmokeThisRound;
+
+        public const int MaxGrenadesPerType = 2;
+
+        public int GetGrenadeCount(int slotNumber)
         {
-            get
-            {
-                var w = weapons.Find(x => x.slotNumber == 5);
-                return w != null && w.isPossessed && w.currentClipAmmo > 0;
-            }
+            if (slotNumber < 5 || slotNumber > 7) return 0;
+            var w = weapons.Find(x => x.slotNumber == slotNumber);
+            return (w != null && w.isPossessed) ? Mathf.Max(0, w.currentClipAmmo) : 0;
         }
 
-        public bool HasFlashGrenade
+        public bool CanPickupGrenadeSlot(int slotNumber)
         {
-            get
-            {
-                var w = weapons.Find(x => x.slotNumber == 6);
-                return w != null && w.isPossessed && w.currentClipAmmo > 0;
-            }
+            return slotNumber >= 5 && slotNumber <= 7 && GetGrenadeCount(slotNumber) < MaxGrenadesPerType;
         }
-        public bool HasSmokeGrenade
-        {
-            get
-            {
-                var w = weapons.Find(x => x.slotNumber == 7);
-                return w != null && w.isPossessed && w.currentClipAmmo > 0;
-            }
-        }
+
+        public bool HasHEGrenade => GetGrenadeCount(5) > 0;
+        public bool HasFlashGrenade => GetGrenadeCount(6) > 0;
+        public bool HasSmokeGrenade => GetGrenadeCount(7) > 0;
 
         public bool HasC4
         {
@@ -501,6 +500,10 @@ namespace StarterAssets
 
         public void SelectSlot(int slotNumber)
         {
+            if (MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsTutorialMode && CurrentWeapon != null && CurrentWeapon.slotNumber != slotNumber)
+            {
+                MatchRoundManager.Instance.NotifyTutorialWeaponSwitch();
+            }
             if (IsDead) return;
             for (int i = 0; i < weapons.Count; i++)
             {
@@ -649,8 +652,12 @@ namespace StarterAssets
                     if (dry != null)
                     {
                         _nextFireTime = Time.time + 0.2f;
-                        audioSource.pitch = 1.0f;
-                        audioSource.PlayOneShot(dry, 0.7f);
+                        float dryVol = 0.7f * TacticalAudioSettings.ShotsVolume;
+                        if (dryVol > 0.001f)
+                        {
+                            audioSource.pitch = 1.0f;
+                            audioSource.PlayOneShot(dry, dryVol);
+                        }
                     }
                 }
             }
@@ -769,6 +776,18 @@ namespace StarterAssets
 
             DepenetratePlantedC4(bombObj);
             MatchRoundManager.Instance?.NotifyBombPlanted(this);
+            var netMgr = KerekeNetworkManager.Instance;
+            if (netMgr != null && netMgr.IsMultiplayer && NetworkMatchState.Instance != null && Unity.Netcode.NetworkManager.Singleton != null)
+            {
+                if (netMgr.IsHostSession)
+                {
+                    NetworkMatchState.Instance.BroadcastBombPlantedFromServer(bombObj.transform.position, bombObj.transform.rotation);
+                }
+                else
+                {
+                    NetworkMatchState.Instance.RequestPlantBombRpc(bombObj.transform.position, bombObj.transform.rotation, Unity.Netcode.NetworkManager.Singleton.LocalClientId);
+                }
+            }
 
             Debug.Log("[Kereke] ¡BOMBA PLANTADA! CUENTA REGRESIVA DE 45 SEGUNDOS.");
 
@@ -977,6 +996,10 @@ namespace StarterAssets
                     DefuseProgress = 0f;
                     MatchRoundManager.Instance?.NotifyBombDefused(this);
                     bomb.Defuse();
+                    if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsMultiplayer && NetworkMatchState.Instance != null && Unity.Netcode.NetworkManager.Singleton != null)
+                    {
+                        NetworkMatchState.Instance.RequestDefuseBombRpc(Unity.Netcode.NetworkManager.Singleton.LocalClientId);
+                    }
                 }
             }
             else
@@ -1047,6 +1070,7 @@ namespace StarterAssets
             _nextFireTime = Time.time + weapon.fireRate;
             _lastShotTime = Time.time;
             weapon.currentClipAmmo--;
+            MatchRoundManager.Instance?.NotifyTutorialShot();
             _currentSpray = Mathf.Min(weapon.maxSpraySpread, _currentSpray + weapon.sprayIncreasePerShot);
 
             // 1. Fire Animation (omitir clip Fire roto en AK-47 y L96A1 que lanza el arma hacia la cara; usar retroceso procedimental limpio)
@@ -1067,12 +1091,16 @@ namespace StarterAssets
                 ?? (weapon.customShootSound != null ? weapon.customShootSound : shootSound);
             if (clipToPlay != null && audioSource != null)
             {
-                audioSource.pitch = Random.Range(0.97f, 1.03f);
-                audioSource.PlayOneShot(clipToPlay, 0.88f);
+                float shootVol = 0.88f * TacticalAudioSettings.ShotsVolume;
+                if (shootVol > 0.001f)
+                {
+                    audioSource.pitch = Random.Range(0.97f, 1.03f);
+                    audioSource.PlayOneShot(clipToPlay, shootVol);
+                }
                 AudioClip cycleClip = TacticalWeaponAudio.GetPostShotCycleClip(weapon.weaponName, out float cycleDelay);
                 if (cycleClip != null)
                 {
-                    StartCoroutine(PlayDelayedClipRoutine(cycleClip, cycleDelay, 0.55f));
+                    StartCoroutine(PlayDelayedClipRoutine(cycleClip, cycleDelay, 0.55f * TacticalAudioSettings.ShotsVolume));
                 }
             }
             MatchRoundManager.Instance?.BroadcastNoise(transform.position, 28f, playerTeam, this);
@@ -1106,6 +1134,10 @@ namespace StarterAssets
             }
 
             StartCoroutine(TacticalCombatFX.SpawnMuzzleFlash(muzzlePos + firstDir * 0.035f, Quaternion.LookRotation(firstDir), 0.075f));
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsMultiplayer && NetworkMatchState.Instance != null && Unity.Netcode.NetworkManager.Singleton != null)
+            {
+                NetworkMatchState.Instance.BroadcastShotRpc(Unity.Netcode.NetworkManager.Singleton.LocalClientId, muzzlePos, firstDir, weapon.weaponName);
+            }
 
             // 4. Camera Recoil Kick AFTER the bullet is fired
             if (_fpc != null && weapon.recoilKick > 0f)
@@ -1452,15 +1484,17 @@ namespace StarterAssets
                 StopCoroutine(_reloadCoroutine);
                 _reloadCoroutine = null;
             }
-            var cur = CurrentWeapon;
-            if (cur != null && (cur.slotNumber == 1 || cur.slotNumber == 2) && cur.isPossessed)
+            // Soltar arma principal si tenía, si no la pistola equipada
+            var primaryOwned = weapons.Find(x => x.slotNumber == 1 && x.isPossessed);
+            var dropFirearm = primaryOwned ?? ((CurrentWeapon != null && (CurrentWeapon.slotNumber == 1 || CurrentWeapon.slotNumber == 2) && CurrentWeapon.isPossessed) ? CurrentWeapon : null);
+            if (dropFirearm != null)
             {
                 MatchRoundManager.Instance?.SpawnDroppedWeapon(
-                    cur.slotNumber, cur.weaponName, cur.currentClipAmmo, cur.reserveAmmo,
+                    dropFirearm.slotNumber, dropFirearm.weaponName, dropFirearm.currentClipAmmo, dropFirearm.reserveAmmo,
                     transform.position + Vector3.up * 0.85f, transform.forward);
-                cur.isPossessed = false;
+                dropFirearm.isPossessed = false;
             }
-            // Si el jugador terrorista cargaba la C4 al morir, la suelta en el suelo aunque tuviera otra arma en mano
+            // Si el jugador terrorista cargaba la C4 al morir, la suelta en el suelo
             if (playerTeam == PlayerTeam.Terrorist)
             {
                 var c4Slot = weapons.Find(x => x.slotNumber == 4 && x.isPossessed);
@@ -1471,6 +1505,31 @@ namespace StarterAssets
                         4, "C4", 1, 0,
                         transform.position + Vector3.up * 0.85f, transform.right * 0.35f + transform.forward * 0.3f);
                 }
+            }
+            // Soltar granadas que llevara el jugador al morir (1 pickup por unidad)
+            for (int gIdx = 5; gIdx <= 7; gIdx++)
+            {
+                var gw = weapons.Find(x => x.slotNumber == gIdx && x.isPossessed && x.currentClipAmmo > 0);
+                if (gw != null)
+                {
+                    int dropCount = Mathf.Clamp(gw.currentClipAmmo, 1, MaxGrenadesPerType);
+                    gw.isPossessed = false;
+                    gw.currentClipAmmo = 0;
+                    string gName = gIdx == 5 ? "Granada HE" : (gIdx == 6 ? "Granada Flash" : "Granada de Humo");
+                    for (int c = 0; c < dropCount; c++)
+                    {
+                        Vector3 sideToss = transform.right * ((gIdx - 6) * 0.32f + c * 0.18f) + transform.forward * (0.25f + c * 0.15f);
+                        MatchRoundManager.Instance?.SpawnDroppedWeapon(gIdx, gName, 1, 0, transform.position + Vector3.up * 0.85f, sideToss);
+                    }
+                }
+            }
+            // Soltar Kit de desactivación si era CT y lo tenía
+            if (playerTeam == PlayerTeam.CounterTerrorist && hasDefuseKit)
+            {
+                hasDefuseKit = false;
+                MatchRoundManager.Instance?.SpawnDroppedWeapon(
+                    8, "Kit de Desactivación", 1, 0,
+                    transform.position + Vector3.up * 0.85f, -transform.right * 0.35f + transform.forward * 0.25f);
             }
             for (int i = 0; i < weapons.Count; i++)
             {
@@ -1519,10 +1578,85 @@ namespace StarterAssets
             ResetEconomyForHalf(giveC4);
         }
 
+        public void InitializeTutorialLoadout()
+        {
+            ResetMatchStats();
+            EnsureGrenadeSlots();
+            _roundPurchases.Clear();
+            _boughtHEThisRound = false;
+            _boughtFlashThisRound = false;
+            _boughtSmokeThisRound = false;
+            StopReload();
+            _grenadePinPulled = false;
+            Money = maxMoney;
+            health = 100f;
+            armor = 100f;
+            hasHelmet = true;
+            hasDefuseKit = false;
+
+            var m4 = FindPrimaryWeaponByKeyword("M4");
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                var w = weapons[i];
+                if (w.slotNumber == 1)
+                {
+                    bool isM4 = (w == m4);
+                    w.isPossessed = isM4;
+                    w.currentClipAmmo = isM4 ? w.maxClipAmmo : 0;
+                    w.reserveAmmo = isM4 ? (w.defaultReserveAmmo > 0 ? w.defaultReserveAmmo : 90) : 0;
+                }
+                else if (w.slotNumber == 2)
+                {
+                    w.isPossessed = true;
+                    w.currentClipAmmo = w.maxClipAmmo;
+                    w.reserveAmmo = 48;
+                }
+                else if (w.slotNumber == 3)
+                {
+                    w.isPossessed = true;
+                }
+                else if (w.slotNumber == 4)
+                {
+                    w.isPossessed = false;
+                }
+                else if (w.slotNumber == 5 || w.slotNumber == 6 || w.slotNumber == 7)
+                {
+                    w.isPossessed = true;
+                    w.currentClipAmmo = 1;
+                    w.reserveAmmo = 0;
+                }
+            }
+            SelectSlot(1);
+        }
+
+        public void RefillTutorialResources(bool refillGrenades)
+        {
+            Money = Mathf.Max(Money, maxMoney);
+            health = 100f;
+            armor = 100f;
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                var w = weapons[i];
+                if ((w.slotNumber == 1 || w.slotNumber == 2) && w.isPossessed && w.reserveAmmo <= 0 && w.currentClipAmmo <= 0)
+                {
+                    w.currentClipAmmo = w.maxClipAmmo;
+                    w.reserveAmmo = w.defaultReserveAmmo > 0 ? w.defaultReserveAmmo : (w.slotNumber == 1 ? 90 : 48);
+                }
+                else if (refillGrenades && (w.slotNumber == 5 || w.slotNumber == 6 || w.slotNumber == 7))
+                {
+                    w.isPossessed = true;
+                    if (w.currentClipAmmo < 1) w.currentClipAmmo = 1;
+                }
+            }
+        }
+
         public void ResetEconomyForHalf(bool giveC4)
         {
             EnsureGrenadeSlots();
             _roundPurchases.Clear();
+            _boughtHEThisRound = false;
+            _boughtFlashThisRound = false;
+            _boughtSmokeThisRound = false;
             StopReload();
             _grenadePinPulled = false;
             Money = startingMoney;
@@ -1566,6 +1700,9 @@ namespace StarterAssets
         {
             EnsureGrenadeSlots();
             _roundPurchases.Clear();
+            _boughtHEThisRound = false;
+            _boughtFlashThisRound = false;
+            _boughtSmokeThisRound = false;
             StopReload();
             if (!survivedPreviousRound)
             {
@@ -1785,11 +1922,13 @@ namespace StarterAssets
         public bool TryBuyHE()
         {
             EnsureGrenadeSlots();
-            if (IsDead || Money < PriceHE) return false;
+            bool tutorial = MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsTutorialMode;
+            if (IsDead || Money < PriceHE || (!tutorial && _boughtHEThisRound)) return false;
             var w = weapons.Find(x => x.slotNumber == 5);
             if (w == null || (w.isPossessed && w.currentClipAmmo > 0)) return false;
             int prevSlot = CurrentWeapon != null ? CurrentWeapon.slotNumber : 2;
             Money -= PriceHE;
+            _boughtHEThisRound = true;
             w.isPossessed = true;
             w.currentClipAmmo = 1;
             w.reserveAmmo = 0;
@@ -1807,11 +1946,13 @@ namespace StarterAssets
         public bool TryBuyFlash()
         {
             EnsureGrenadeSlots();
-            if (IsDead || Money < PriceFlash) return false;
+            bool tutorial = MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsTutorialMode;
+            if (IsDead || Money < PriceFlash || (!tutorial && _boughtFlashThisRound)) return false;
             var w = weapons.Find(x => x.slotNumber == 6);
             if (w == null || (w.isPossessed && w.currentClipAmmo > 0)) return false;
             int prevSlot = CurrentWeapon != null ? CurrentWeapon.slotNumber : 2;
             Money -= PriceFlash;
+            _boughtFlashThisRound = true;
             w.isPossessed = true;
             w.currentClipAmmo = 1;
             w.reserveAmmo = 0;
@@ -1829,11 +1970,13 @@ namespace StarterAssets
         public bool TryBuySmoke()
         {
             EnsureGrenadeSlots();
-            if (IsDead || Money < PriceSmoke) return false;
+            bool tutorial = MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsTutorialMode;
+            if (IsDead || Money < PriceSmoke || (!tutorial && _boughtSmokeThisRound)) return false;
             var w = weapons.Find(x => x.slotNumber == 7);
             if (w == null || (w.isPossessed && w.currentClipAmmo > 0)) return false;
             int prevSlot = CurrentWeapon != null ? CurrentWeapon.slotNumber : 2;
             Money -= PriceSmoke;
+            _boughtSmokeThisRound = true;
             w.isPossessed = true;
             w.currentClipAmmo = 1;
             w.reserveAmmo = 0;
@@ -2044,19 +2187,26 @@ namespace StarterAssets
             }
             else if (itemId == 4 || itemId == 5 || itemId == 6)
             {
+                if (itemId == 4) _boughtHEThisRound = false;
+                else if (itemId == 5) _boughtFlashThisRound = false;
+                else _boughtSmokeThisRound = false;
+
                 int slot = itemId == 4 ? 5 : (itemId == 5 ? 6 : 7);
                 var w = weapons.Find(x => x.slotNumber == slot);
                 if (w != null)
                 {
-                    w.isPossessed = false;
-                    w.currentClipAmmo = 0;
-                    w.reserveAmmo = 0;
-                    if (w.weaponObject != null) w.weaponObject.SetActive(false);
-                    if (CurrentWeapon == w)
+                    w.currentClipAmmo = Mathf.Max(0, w.currentClipAmmo - 1);
+                    if (w.currentClipAmmo <= 0)
                     {
-                        var prevW = weapons.Find(x => x.slotNumber == rec.PrevSelectedSlot && x.isPossessed);
-                        if (prevW != null) SelectSlot(prevW.slotNumber);
-                        else SelectFirstAvailableWeapon();
+                        w.isPossessed = false;
+                        w.reserveAmmo = 0;
+                        if (w.weaponObject != null) w.weaponObject.SetActive(false);
+                        if (CurrentWeapon == w)
+                        {
+                            var prevW = weapons.Find(x => x.slotNumber == rec.PrevSelectedSlot && x.isPossessed);
+                            if (prevW != null) SelectSlot(prevW.slotNumber);
+                            else SelectFirstAvailableWeapon();
+                        }
                     }
                 }
             }
@@ -2064,6 +2214,12 @@ namespace StarterAssets
             AddMoney(rec.Price);
             message = $"Compra devuelta: +${rec.Price}";
             return true;
+        }
+
+        private void RemoveLatestPurchaseRecord(int itemId)
+        {
+            int idx = FindLatestPurchaseIndex(itemId);
+            if (idx >= 0) _roundPurchases.RemoveAt(idx);
         }
 
         private int FindLatestPurchaseIndex(int itemId)
@@ -2542,17 +2698,13 @@ namespace StarterAssets
 
             var rightAnchor = new GameObject("Grenade_RightHand");
             rightAnchor.transform.SetParent(main.transform, false);
-            rightAnchor.transform.localPosition = new Vector3(0.048f, -0.086f, -0.044f);
-
-            var leftAnchor = new GameObject("Grenade_LeftHand");
-            leftAnchor.transform.SetParent(main.transform, false);
-            leftAnchor.transform.localPosition = new Vector3(-0.105f, -0.092f, -0.044f);
+            rightAnchor.transform.localPosition = new Vector3(0.056f, -0.094f, -0.048f);
 
             if (ThrownGrenade.TryBuildGrenadeSkinVisual(
                 type,
                 main.transform,
-                0.115f,
-                new Vector3(0f, 0.004f, 0f)))
+                0.158f,
+                new Vector3(-0.006f, 0.012f, 0.006f)))
             {
                 root.SetActive(false);
                 return root;
@@ -2576,7 +2728,7 @@ namespace StarterAssets
             var col = body.GetComponent<Collider>();
             if (col != null) Destroy(col);
             body.transform.SetParent(main.transform, false);
-            body.transform.localScale = isHE ? new Vector3(0.072f, 0.088f, 0.072f) : new Vector3(0.056f, 0.052f, 0.056f);
+            body.transform.localScale = isHE ? new Vector3(0.098f, 0.118f, 0.098f) : new Vector3(0.076f, 0.072f, 0.076f);
             body.GetComponent<Renderer>().sharedMaterial = bodyMat;
 
             GameObject band = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -2584,8 +2736,8 @@ namespace StarterAssets
             var bCol = band.GetComponent<Collider>();
             if (bCol != null) Destroy(bCol);
             band.transform.SetParent(main.transform, false);
-            band.transform.localPosition = new Vector3(0f, isHE ? 0.004f : 0.014f, 0f);
-            band.transform.localScale = isHE ? new Vector3(0.074f, 0.008f, 0.074f) : new Vector3(0.059f, 0.011f, 0.059f);
+            band.transform.localPosition = new Vector3(0f, isHE ? 0.005f : 0.018f, 0f);
+            band.transform.localScale = isHE ? new Vector3(0.100f, 0.011f, 0.100f) : new Vector3(0.080f, 0.015f, 0.080f);
             band.GetComponent<Renderer>().sharedMaterial = bandMat;
 
             GameObject fuse = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -2593,8 +2745,8 @@ namespace StarterAssets
             var fCol = fuse.GetComponent<Collider>();
             if (fCol != null) Destroy(fCol);
             fuse.transform.SetParent(main.transform, false);
-            fuse.transform.localPosition = new Vector3(0f, 0.054f, 0f);
-            fuse.transform.localScale = new Vector3(0.024f, 0.015f, 0.024f);
+            fuse.transform.localPosition = new Vector3(0f, 0.072f, 0f);
+            fuse.transform.localScale = new Vector3(0.032f, 0.020f, 0.032f);
             fuse.GetComponent<Renderer>().sharedMaterial = metalMat;
 
             GameObject spoon = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -2602,9 +2754,9 @@ namespace StarterAssets
             var sCol = spoon.GetComponent<Collider>();
             if (sCol != null) Destroy(sCol);
             spoon.transform.SetParent(main.transform, false);
-            spoon.transform.localPosition = new Vector3(0.025f, 0.024f, -0.015f);
+            spoon.transform.localPosition = new Vector3(0.034f, 0.032f, -0.020f);
             spoon.transform.localRotation = Quaternion.Euler(0f, 0f, -14f);
-            spoon.transform.localScale = new Vector3(0.010f, 0.058f, 0.016f);
+            spoon.transform.localScale = new Vector3(0.014f, 0.078f, 0.022f);
             spoon.GetComponent<Renderer>().sharedMaterial = metalMat;
 
             GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -2612,9 +2764,9 @@ namespace StarterAssets
             var rCol = ring.GetComponent<Collider>();
             if (rCol != null) Destroy(rCol);
             ring.transform.SetParent(main.transform, false);
-            ring.transform.localPosition = new Vector3(-0.022f, 0.056f, 0.005f);
+            ring.transform.localPosition = new Vector3(-0.030f, 0.075f, 0.007f);
             ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            ring.transform.localScale = new Vector3(0.024f, 0.003f, 0.024f);
+            ring.transform.localScale = new Vector3(0.032f, 0.004f, 0.032f);
             ring.GetComponent<Renderer>().sharedMaterial = metalMat;
 
             root.SetActive(false);
@@ -2688,7 +2840,15 @@ namespace StarterAssets
             Vector3 velocity = aimDir * speed + Vector3.up * (longThrow ? 3.8f : 2.6f);
 
             ThrownGrenade.Spawn(type, origin, velocity, this, transform);
+            if (type == GrenadeType.Smoke)
+            {
+                MatchRoundManager.Instance?.NotifyTutorialSmoke();
+            }
             TacticalWeaponAudio.PlayRadio("fireinhole", 0.72f);
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsMultiplayer && NetworkMatchState.Instance != null && Unity.Netcode.NetworkManager.Singleton != null)
+            {
+                NetworkMatchState.Instance.RequestThrowGrenadeRpc((int)type, origin, velocity, Unity.Netcode.NetworkManager.Singleton.LocalClientId);
+            }
 
             if (audioSource != null)
             {
@@ -2735,16 +2895,11 @@ namespace StarterAssets
                     float distC4 = Vector3.Distance(transform.position + Vector3.up * 0.8f, droppedC4.transform.position);
                     if (distC4 <= 1.65f)
                     {
-                        var c4Slot = weapons.Find(x => x.slotNumber == 4);
-                        if (c4Slot != null)
+                        PickupOrSwapWeapon(droppedC4);
+                        if (drawSound != null && audioSource != null)
                         {
-                            c4Slot.isPossessed = true;
-                            Destroy(droppedC4.gameObject);
-                            if (drawSound != null && audioSource != null)
-                            {
-                                audioSource.pitch = 1.15f;
-                                audioSource.PlayOneShot(drawSound, 0.55f);
-                            }
+                            audioSource.pitch = 1.15f;
+                            audioSource.PlayOneShot(drawSound, 0.55f);
                         }
                     }
                 }
@@ -2781,12 +2936,14 @@ namespace StarterAssets
             for (int i = 0; i < DroppedWeaponPickup.ActivePickups.Count; i++)
             {
                 var p = DroppedWeaponPickup.ActivePickups[i];
-                if (p == null) continue;
+                if (p == null || p.consumed) continue;
                 if (p.slotNumber == 4)
                 {
                     if (playerTeam != PlayerTeam.Terrorist || HasC4 || !p.CanBePickedUpBy(transform)) continue;
                     if (MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsC4CarriedOrPlanted(this)) continue;
                 }
+                else if (p.slotNumber >= 5 && p.slotNumber <= 7 && !CanPickupGrenadeSlot(p.slotNumber)) continue;
+                else if (p.slotNumber == 8 && (playerTeam != PlayerTeam.CounterTerrorist || hasDefuseKit)) continue;
                 float d = Vector3.Distance(transform.position + Vector3.up * 0.8f, p.transform.position);
                 if (d < bestDist)
                 {
@@ -2803,7 +2960,28 @@ namespace StarterAssets
             if (cur == null || !cur.isPossessed) return;
             bool isGun = (cur.slotNumber == 1 || cur.slotNumber == 2);
             bool isDroppableC4 = (cur.slotNumber == 4 && playerTeam == PlayerTeam.Terrorist);
-            if (!isGun && !isDroppableC4) return;
+            bool isGrenade = (cur.slotNumber >= 5 && cur.slotNumber <= 7 && cur.currentClipAmmo > 0);
+            if (!isGun && !isDroppableC4 && !isGrenade) return;
+
+            if (isGrenade)
+            {
+                _grenadePinPulled = false;
+                string dropName = cur.slotNumber == 5 ? "Granada HE" : (cur.slotNumber == 6 ? "Granada Flash" : "Granada de Humo");
+                MatchRoundManager.Instance?.SpawnDroppedWeapon(
+                    cur.slotNumber, dropName, 1, 0,
+                    transform.position + Vector3.up * 0.9f, transform.forward, transform, 0.9f);
+
+                cur.currentClipAmmo = Mathf.Max(0, cur.currentClipAmmo - 1);
+                if (cur.currentClipAmmo <= 0)
+                {
+                    int itemId = cur.slotNumber == 5 ? 4 : (cur.slotNumber == 6 ? 5 : 6);
+                    RemoveLatestPurchaseRecord(itemId);
+                    cur.isPossessed = false;
+                    if (cur.weaponObject != null) cur.weaponObject.SetActive(false);
+                    SelectFirstAvailableWeapon();
+                }
+                return;
+            }
 
             MatchRoundManager.Instance?.SpawnDroppedWeapon(
                 cur.slotNumber, cur.weaponName, cur.currentClipAmmo, cur.reserveAmmo,
@@ -2822,21 +3000,37 @@ namespace StarterAssets
 
         public void PickupOrSwapWeapon(DroppedWeaponPickup pickup)
         {
-            if (pickup == null) return;
+            if (pickup == null || pickup.consumed) return;
             if (pickup.slotNumber == 4)
             {
                 if (playerTeam != PlayerTeam.Terrorist || HasC4) return;
                 if (MatchRoundManager.Instance != null && MatchRoundManager.Instance.IsC4CarriedOrPlanted(this)) return;
             }
-            var slotWeapon = pickup.slotNumber == 1
-                ? (weapons.Find(x => x.slotNumber == 1 && !string.IsNullOrEmpty(pickup.weaponName) && x.weaponName == pickup.weaponName)
-                    ?? weapons.Find(x => x.slotNumber == 1))
-                : weapons.Find(x => x.slotNumber == pickup.slotNumber);
-            if (slotWeapon == null) return;
+            else if (pickup.slotNumber >= 5 && pickup.slotNumber <= 7 && !CanPickupGrenadeSlot(pickup.slotNumber)) return;
+            else if (pickup.slotNumber == 8 && (playerTeam != PlayerTeam.CounterTerrorist || hasDefuseKit)) return;
 
-            var currentlyHeld = pickup.slotNumber == 1
+            var currentlyHeld = (pickup.slotNumber == 1)
                 ? weapons.Find(x => x.slotNumber == 1 && x.isPossessed)
-                : (slotWeapon.isPossessed ? slotWeapon : null);
+                : (pickup.slotNumber == 2 ? weapons.Find(x => x.slotNumber == 2 && x.isPossessed) : null);
+
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsClientOnly && NetworkMatchState.Instance != null && pickup.networkPickupId > 0)
+            {
+                pickup.consumed = true;
+                int swapSlot = currentlyHeld != null ? currentlyHeld.slotNumber : -1;
+                string swapName = currentlyHeld != null ? (currentlyHeld.weaponName ?? string.Empty) : string.Empty;
+                int swapClip = currentlyHeld != null ? currentlyHeld.currentClipAmmo : 0;
+                int swapReserve = currentlyHeld != null ? currentlyHeld.reserveAmmo : 0;
+                if (currentlyHeld != null)
+                {
+                    currentlyHeld.isPossessed = false;
+                    if (currentlyHeld.weaponObject != null) currentlyHeld.weaponObject.SetActive(false);
+                }
+                NearbyPickup = null;
+                NetworkMatchState.Instance.RequestClaimDroppedPickupRpc(
+                    pickup.networkPickupId, swapSlot, swapName, swapClip, swapReserve,
+                    pickup.transform.position, transform.forward * 0.25f);
+                return;
+            }
 
             if (currentlyHeld != null)
             {
@@ -2849,11 +3043,53 @@ namespace StarterAssets
                 if (currentlyHeld.weaponObject != null) currentlyHeld.weaponObject.SetActive(false);
             }
 
-            slotWeapon.isPossessed = true;
-            slotWeapon.currentClipAmmo = pickup.clipAmmo;
-            slotWeapon.reserveAmmo = pickup.reserveAmmo;
-            Destroy(pickup.gameObject);
+            int claimedSlot = pickup.slotNumber;
+            string claimedName = pickup.weaponName;
+            int claimedClip = pickup.clipAmmo;
+            int claimedReserve = pickup.reserveAmmo;
+
+            if (MatchRoundManager.Instance != null) MatchRoundManager.Instance.ConsumeDroppedPickup(pickup);
+            else Destroy(pickup.gameObject);
             NearbyPickup = null;
+
+            ApplyClaimedPickupFromServer(claimedSlot, claimedName, claimedClip, claimedReserve);
+        }
+
+        public void ApplyClaimedPickupFromServer(int slotNumber, string weaponName, int clipAmmo, int reserveAmmo)
+        {
+            if (slotNumber == 8)
+            {
+                if (playerTeam == PlayerTeam.CounterTerrorist)
+                {
+                    hasDefuseKit = true;
+                    if (drawSound != null && audioSource != null) audioSource.PlayOneShot(drawSound, 0.5f);
+                }
+                return;
+            }
+
+            EnsureGrenadeSlots();
+            var slotWeapon = slotNumber == 1
+                ? (weapons.Find(x => x.slotNumber == 1 && !string.IsNullOrEmpty(weaponName) && x.weaponName == weaponName)
+                    ?? weapons.Find(x => x.slotNumber == 1))
+                : weapons.Find(x => x.slotNumber == slotNumber);
+            if (slotWeapon == null) return;
+
+            slotWeapon.isPossessed = true;
+            if (slotNumber >= 5 && slotNumber <= 7)
+            {
+                int currentCount = slotWeapon.isPossessed ? Mathf.Max(0, slotWeapon.currentClipAmmo) : 0;
+                slotWeapon.isPossessed = true;
+                slotWeapon.currentClipAmmo = Mathf.Min(MaxGrenadesPerType, currentCount + Mathf.Max(1, clipAmmo));
+                slotWeapon.reserveAmmo = 0;
+                if (drawSound != null && audioSource != null) audioSource.PlayOneShot(drawSound, 0.45f);
+                return;
+            }
+
+            if (slotNumber == 1 || slotNumber == 2)
+            {
+                slotWeapon.currentClipAmmo = clipAmmo;
+                slotWeapon.reserveAmmo = reserveAmmo;
+            }
             SelectSlot(slotWeapon.slotNumber);
         }
 

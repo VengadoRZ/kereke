@@ -50,6 +50,7 @@ namespace StarterAssets
         private static Sprite _pillSprite;
         private static Sprite _circleSolidSprite;
         private static Sprite _radarBgSprite;
+        private static Sprite _checkmarkSprite;
         private static Sprite _refundArrowSprite;
         private static Sprite _knifeIconSprite;
         private static Sprite _c4IconSprite;
@@ -150,6 +151,52 @@ namespace StarterAssets
                 _radarBgSprite = CreateCircleSprite(192, true, 3.0f);
             }
             return _radarBgSprite;
+        }
+
+        public static Sprite GetCheckmarkSprite()
+        {
+            if (_checkmarkSprite == null)
+            {
+                _checkmarkSprite = CreateCheckmarkSprite(64);
+            }
+            return _checkmarkSprite;
+        }
+
+        private static Sprite CreateCheckmarkSprite(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+
+            Vector2 p0 = new Vector2(0.19f, 0.51f);
+            Vector2 p1 = new Vector2(0.41f, 0.26f);
+            Vector2 p2 = new Vector2(0.82f, 0.75f);
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size;
+                    Vector2 p = new Vector2(u, v);
+                    float d = Mathf.Min(DistToSeg(p, p0, p1), DistToSeg(p, p1, p2));
+                    float a = Mathf.Clamp01((0.078f - d) / 0.025f);
+                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                }
+            }
+            tex.Apply();
+            return Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        private static float DistToSeg(Vector2 p, Vector2 a, Vector2 b)
+        {
+            Vector2 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 1e-6f) return Vector2.Distance(p, a);
+            float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / lenSq);
+            return Vector2.Distance(p, a + ab * t);
         }
 
         private static Sprite CreateRoundedRectSprite(int size, int radius)

@@ -347,7 +347,7 @@ namespace StarterAssets
             var col = boom.GetComponent<Collider>();
             if (col != null) Destroy(col);
 
-            var mat = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color"));
+            var mat = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color"));
             mat.color = new Color(1f, 0.4f, 0.05f, 0.9f);
             boom.GetComponent<Renderer>().sharedMaterial = mat;
 

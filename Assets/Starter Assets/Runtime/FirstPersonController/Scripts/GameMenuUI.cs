@@ -31,23 +31,60 @@ namespace StarterAssets
 
         private readonly List<string> _availableMaps = new List<string>
         {
-            "Complejo Táctico (A / B)"
+            "Complejo Táctico"
         };
         private int _selectedMapIndex = 0;
         private PlayerTeam _selectedTeam = PlayerTeam.Terrorist;
+        public PlayerTeam SelectedTeam => _selectedTeam;
         private int _playersPerTeam = 3;
         private BotDifficulty _selectedDifficulty = BotDifficulty.Normal;
+
+        private enum LobbyPlayMode { Solo, Lan, Steam }
+        private LobbyPlayMode _lobbyPlayMode = LobbyPlayMode.Solo;
+        private float _nextLanUiRefreshTime = 0f;
 
         private float _sensitivity = 1.0f;
         private float _volume = 0.85f;
         private float _fov = 74f;
         private string _playerName = "Jugador";
         private const string PlayerNamePrefKey = "Kereke_PlayerName";
+        private const string PlayerNameCustomPrefKey = "Kereke_PlayerNameCustom";
 
         public static string GetSavedPlayerName()
         {
-            string saved = PlayerPrefs.GetString(PlayerNamePrefKey, "Jugador");
-            saved = string.IsNullOrWhiteSpace(saved) ? "Jugador" : saved.Trim();
+            var net = KerekeNetworkManager.Instance;
+            bool steamReady = net != null && net.IsSteamInitialized;
+            bool inSteamSession = steamReady &&
+                (net.SessionMode == NetworkSessionMode.SteamHost || net.SessionMode == NetworkSessionMode.SteamClient);
+
+            string steamName = string.Empty;
+            if (steamReady)
+            {
+                string rawSteam = Steamworks.SteamClient.Name;
+                if (!string.IsNullOrWhiteSpace(rawSteam))
+                {
+                    steamName = rawSteam.Trim();
+                    if (steamName.Length > 18) steamName = steamName.Substring(0, 18);
+                }
+            }
+
+            if (inSteamSession && !string.IsNullOrEmpty(steamName))
+            {
+                return steamName;
+            }
+
+            string saved = PlayerPrefs.GetString(PlayerNamePrefKey, string.Empty);
+            saved = string.IsNullOrWhiteSpace(saved) ? string.Empty : saved.Trim();
+            bool hasCustom = PlayerPrefs.GetInt(PlayerNameCustomPrefKey, 0) == 1 &&
+                             !string.IsNullOrEmpty(saved) &&
+                             !string.Equals(saved, "Jugador", StringComparison.OrdinalIgnoreCase);
+
+            if (!hasCustom && !string.IsNullOrEmpty(steamName))
+            {
+                return steamName;
+            }
+
+            if (string.IsNullOrEmpty(saved)) return "Jugador";
             return saved.Length > 18 ? saved.Substring(0, 18) : saved;
         }
 
@@ -74,7 +111,15 @@ namespace StarterAssets
         private UnityEngine.UI.Button _teamTBtn, _teamCTBtn;
         private TextMeshProUGUI _teamTLbl, _teamCTLbl;
         private TextMeshProUGUI _countLbl;
+        private UnityEngine.UI.Button _lobbyMapBtn, _lobbyMinusBtn, _lobbyPlusBtn;
         private UnityEngine.UI.Button _diffEasyBtn, _diffNormalBtn, _diffHardBtn;
+        private UnityEngine.UI.Button _modeSoloBtn, _modeLanBtn, _modeSteamBtn;
+        private TextMeshProUGUI _netStatusLbl, _startMatchLbl;
+        private UnityEngine.UI.Button _startMatchBtn, _netLeaveBtn, _steamInviteBtn;
+        private GameObject _lanControlsRow, _steamControlsRow, _netRoomsBox;
+        private TMP_InputField _lanIpInput;
+        private readonly UnityEngine.UI.Button[] _netRoomBtns = new UnityEngine.UI.Button[3];
+        private readonly TextMeshProUGUI[] _netRoomLbls = new TextMeshProUGUI[3];
         private readonly List<TextMeshProUGUI> _lobbyRowsT = new List<TextMeshProUGUI>();
         private readonly List<TextMeshProUGUI> _lobbyRowsCT = new List<TextMeshProUGUI>();
 
@@ -82,8 +127,8 @@ namespace StarterAssets
         private int _optionsTabIndex = 0;
         private UnityEngine.UI.Button[] _optTabBtns;
         private GameObject[] _optTabPages;
-        private TextMeshProUGUI _sensValLbl, _volValLbl, _fovValLbl;
-        private UnityEngine.UI.Slider _sensSlider, _volSlider, _fovSlider;
+        private TextMeshProUGUI _sensValLbl, _volValLbl, _shotsVolValLbl, _stepsVolValLbl, _fovValLbl;
+        private UnityEngine.UI.Slider _sensSlider, _volSlider, _shotsVolSlider, _stepsVolSlider, _fovSlider;
         private TMP_InputField _playerNameInput;
         private UnityEngine.UI.Image _playerNameBoxImg;
         private Outline _playerNameBorder;
@@ -92,6 +137,8 @@ namespace StarterAssets
         private int _selectedResIndex = 0;
         private int _screenModeIndex = 1; // 0: Pantalla Completa, 1: Sin Bordes, 2: Ventana
         private TextMeshProUGUI _resValLbl, _screenModeBtnLbl;
+        private UnityEngine.UI.Button _gfxLowBtn, _gfxMedBtn, _gfxHighBtn, _fpsCapBtn;
+        private TextMeshProUGUI _fpsCapBtnLbl, _gfxHintLbl;
         private readonly List<UnityEngine.UI.Button> _chColorBtns = new List<UnityEngine.UI.Button>();
         private TextMeshProUGUI _chLenValLbl, _chThickValLbl, _chGapValLbl, _chDotBtnLbl, _chDynBtnLbl;
         private UnityEngine.UI.Slider _chLenSlider, _chThickSlider, _chGapSlider;
@@ -122,7 +169,7 @@ namespace StarterAssets
 
         // Buy menu widgets
         private TextMeshProUGUI _buyMoneyLbl, _buyTimerLbl, _buyFeedbackLbl;
-        private UnityEngine.UI.Button _buyUndoBtn, _buyStartNowBtn;
+        private UnityEngine.UI.Button _buyUndoBtn;
         private TextMeshProUGUI _buyUndoLbl;
         private readonly List<ShopCardUI> _shopCards = new List<ShopCardUI>();
 
@@ -135,10 +182,12 @@ namespace StarterAssets
             }
             Instance = this;
 
+            TacticalAudioSettings.EnsureLoaded();
             _sensitivity = PlayerPrefs.GetFloat("Kereke_Sens", 1.0f);
-            _volume = PlayerPrefs.GetFloat("Kereke_Vol", 0.85f);
+            _volume = TacticalAudioSettings.MasterVolume;
             _fov = PlayerPrefs.GetFloat("Kereke_FOV", 74f);
             _playerName = GetSavedPlayerName();
+            TacticalGraphicsSettings.EnsureInitialized();
             InitResolutionOptions();
             TacticalUIHelper.EnsureCrosshairPrefsLoaded();
             KerekeInput.EnsureLoaded();
@@ -151,12 +200,16 @@ namespace StarterAssets
         {
             CachePlayerRefs();
             RefreshAvailableMapsList();
+            _playerName = GetSavedPlayerName();
+            if (_playerNameInput != null) _playerNameInput.SetTextWithoutNotify(_playerName);
+            TacticalGraphicsSettings.ApplyAll();
             ApplyUserOptions();
 
             var mm = MatchRoundManager.Instance;
 #if !UNITY_EDITOR
             ApplyResolutionSettings(false);
 #endif
+            EnsureNetworkEventsSubscribed();
             if (mm != null && !mm.startMatchPausedInMenu)
             {
                 SetScreen(MenuScreen.Playing);
@@ -173,6 +226,8 @@ namespace StarterAssets
             var seen = new HashSet<(int, int)>();
             var presets = new (int w, int h)[]
             {
+                (1024, 600),
+                (1024, 768),
                 (1280, 720),
                 (1366, 768),
                 (1600, 900),
@@ -190,7 +245,7 @@ namespace StarterAssets
                 {
                     int w = nativeList[i].width;
                     int h = nativeList[i].height;
-                    if (w >= 1024 && h >= 720 && seen.Add((w, h)))
+                    if (w >= 1024 && h >= 600 && seen.Add((w, h)))
                     {
                         _resolutions.Add((w, h));
                     }
@@ -204,6 +259,19 @@ namespace StarterAssets
 
             int defW = Screen.currentResolution.width > 0 ? Screen.currentResolution.width : 1920;
             int defH = Screen.currentResolution.height > 0 ? Screen.currentResolution.height : 1080;
+            if (!PlayerPrefs.HasKey("Kereke_ResW") && TacticalGraphicsSettings.IsLowQuality)
+            {
+                if (defH < 720)
+                {
+                    defW = 1024;
+                    defH = 600;
+                }
+                else
+                {
+                    defW = 1280;
+                    defH = 720;
+                }
+            }
             int savedW = PlayerPrefs.GetInt("Kereke_ResW", defW);
             int savedH = PlayerPrefs.GetInt("Kereke_ResH", defH);
             _screenModeIndex = Mathf.Clamp(PlayerPrefs.GetInt("Kereke_ScreenMode", 1), 0, 2);
@@ -261,7 +329,8 @@ namespace StarterAssets
         private void ApplyUserOptions()
         {
             CachePlayerRefs();
-            AudioListener.volume = Mathf.Clamp01(_volume);
+            TacticalAudioSettings.SetMasterVolume(_volume, true);
+            TacticalAudioSettings.SaveAll();
             if (_fpc != null) _fpc.RotationSpeed = _sensitivity;
             if (_wm != null)
             {
@@ -269,12 +338,17 @@ namespace StarterAssets
                 if (_wm.playerCamera != null) _wm.playerCamera.fieldOfView = _fov;
             }
             PlayerPrefs.SetFloat("Kereke_Sens", _sensitivity);
-            PlayerPrefs.SetFloat("Kereke_Vol", _volume);
             PlayerPrefs.SetFloat("Kereke_FOV", _fov);
             TacticalUIHelper.SaveCrosshairPrefs();
         }
 
         private Coroutine _cursorLockCoroutine;
+
+        public void NotifySteamLobbyMode()
+        {
+            _lobbyPlayMode = LobbyPlayMode.Steam;
+            RefreshMainMenuStates();
+        }
 
         public void SetScreen(MenuScreen screen)
         {
@@ -283,7 +357,8 @@ namespace StarterAssets
             CachePlayerRefs();
 
             bool isGameplay = (screen == MenuScreen.Playing);
-            bool freezeTime = (screen == MenuScreen.MainMenu || screen == MenuScreen.Lobby || screen == MenuScreen.Paused || (screen == MenuScreen.Options && _optionsReturnScreen != MenuScreen.Playing));
+            bool isMultiplayer = KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsMultiplayer;
+            bool freezeTime = !isMultiplayer && (screen == MenuScreen.MainMenu || screen == MenuScreen.Lobby || screen == MenuScreen.Paused || (screen == MenuScreen.Options && _optionsReturnScreen != MenuScreen.Playing));
 
             Time.timeScale = freezeTime ? 0f : 1f;
             WeaponManager.IsGameMenuBlockingInput = !isGameplay;
@@ -326,7 +401,11 @@ namespace StarterAssets
                 if (_buyPanel != null) _buyPanel.SetActive(screen == MenuScreen.BuyMenu);
             }
 
-            if (screen == MenuScreen.MainMenu || screen == MenuScreen.Lobby) RefreshMainMenuStates();
+            if (screen == MenuScreen.MainMenu || screen == MenuScreen.Lobby)
+            {
+                EnsureNetworkEventsSubscribed();
+                RefreshMainMenuStates();
+            }
             else if (screen == MenuScreen.Options) RefreshOptionLabels();
             else if (screen == MenuScreen.BuyMenu) RefreshBuyMenuStates();
         }
@@ -376,7 +455,6 @@ namespace StarterAssets
 
             bool escPressed = false;
             bool buyPressed = KerekeInput.WasPressedThisFrame(GameAction.BuyMenu);
-            bool enterPressed = false;
             bool undoPressed = false;
             int numKeyPressed = 0;
 
@@ -384,7 +462,6 @@ namespace StarterAssets
             if (Keyboard.current != null)
             {
                 escPressed = Keyboard.current.escapeKey.wasPressedThisFrame;
-                enterPressed = Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame;
                 undoPressed = Keyboard.current.zKey.wasPressedThisFrame || Keyboard.current.backspaceKey.wasPressedThisFrame;
                 if (Keyboard.current.digit1Key.wasPressedThisFrame || Keyboard.current.numpad1Key.wasPressedThisFrame) numKeyPressed = 1;
                 else if (Keyboard.current.digit2Key.wasPressedThisFrame || Keyboard.current.numpad2Key.wasPressedThisFrame) numKeyPressed = 2;
@@ -400,7 +477,6 @@ namespace StarterAssets
             }
 #else
             escPressed = Input.GetKeyDown(KeyCode.Escape);
-            enterPressed = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
             undoPressed = Input.GetKeyDown(KeyCode.Z) || Input.GetKeyDown(KeyCode.Backspace);
             for (int k = 1; k <= 9; k++)
             {
@@ -437,14 +513,11 @@ namespace StarterAssets
                 {
                     SetScreen(MenuScreen.Paused);
                 }
-                else if (enterPressed && mm != null && mm.IsBuyFreezeActive)
-                {
-                    mm.SkipBuyFreezePhase();
-                }
                 else if (buyPressed && _wm != null && !_wm.IsDead)
                 {
-                    if (mm == null || mm.BuyWindowRemaining > 0f)
+                    if (mm == null || mm.BuyWindowRemaining > 0f || mm.IsTutorialMode)
                     {
+                        mm?.NotifyTutorialOpenedShop();
                         _buyFeedback = string.Empty;
                         SetScreen(MenuScreen.BuyMenu);
                     }
@@ -462,12 +535,6 @@ namespace StarterAssets
                     SetScreen(MenuScreen.Playing);
                     return;
                 }
-                if (enterPressed && mm != null && mm.IsBuyFreezeActive)
-                {
-                    mm.SkipBuyFreezePhase();
-                    SetScreen(MenuScreen.Playing);
-                    return;
-                }
 
                 if (undoPressed) TryRefundLastItem();
                 else if (numKeyPressed > 0) TryBuyByHotkey(numKeyPressed);
@@ -480,7 +547,23 @@ namespace StarterAssets
             }
             else if (CurrentScreen == MenuScreen.Lobby)
             {
-                if (escPressed) SetScreen(MenuScreen.MainMenu);
+                if (_lobbyPlayMode == LobbyPlayMode.Lan && Time.realtimeSinceStartup >= _nextLanUiRefreshTime)
+                {
+                    _nextLanUiRefreshTime = Time.realtimeSinceStartup + 0.75f;
+                    RefreshMainMenuStates();
+                }
+                if (escPressed)
+                {
+                    if (_lanIpInput != null && _lanIpInput.isFocused)
+                    {
+                        _lanIpInput.DeactivateInputField();
+                        UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
+                    }
+                    else
+                    {
+                        SetScreen(MenuScreen.MainMenu);
+                    }
+                }
             }
             else if (CurrentScreen == MenuScreen.Options)
             {
@@ -541,15 +624,21 @@ namespace StarterAssets
                 else if (id == 12 && _wm.armor >= 99.5f && _wm.hasHelmet)
                     _buyFeedback = "Ya tienes Chaleco + Casco al 100%";
                 else if (id == 13 && _wm.playerTeam != PlayerTeam.CounterTerrorist)
-                    _buyFeedback = "Solo disponible para Policía (SWAT)";
+                    _buyFeedback = "Solo disponible para Policía SWAT";
                 else if (id == 13 && _wm.hasDefuseKit)
                     _buyFeedback = "Ya tienes Kit de Desactivación";
                 else if (id == 4 && _wm.HasHEGrenade)
                     _buyFeedback = "Ya tienes Granada HE";
+                else if (id == 4 && _wm.BoughtHEThisRound)
+                    _buyFeedback = "Solo puedes comprar 1 Granada HE por ronda";
                 else if (id == 5 && _wm.HasFlashGrenade)
                     _buyFeedback = "Ya tienes Granada Flash";
+                else if (id == 5 && _wm.BoughtFlashThisRound)
+                    _buyFeedback = "Solo puedes comprar 1 Granada Flash por ronda";
                 else if (id == 6 && _wm.HasSmokeGrenade)
                     _buyFeedback = "Ya tienes Granada de Humo";
+                else if (id == 6 && _wm.BoughtSmokeThisRound)
+                    _buyFeedback = "Solo puedes comprar 1 Granada de Humo por ronda";
                 else
                     _buyFeedback = "Dinero insuficiente";
                 _buyFeedbackUntil = Time.time + 2f;
@@ -582,12 +671,95 @@ namespace StarterAssets
         public void StartConfiguredMatch()
         {
             RefreshAvailableMapsList();
-            SetScreen(MenuScreen.Playing);
-            MatchRoundManager.Instance?.StartMatchFromMenu(
-                _selectedTeam,
-                _playersPerTeam,
-                _selectedDifficulty,
-                _availableMaps[_selectedMapIndex]);
+            string chosenMap = _availableMaps[_selectedMapIndex];
+            var net = KerekeNetworkManager.Instance;
+
+            if (_lobbyPlayMode == LobbyPlayMode.Solo)
+            {
+                net?.ShutdownNetworkSession(false);
+                SetScreen(MenuScreen.Playing);
+                MatchRoundManager.Instance?.StartMatchFromMenu(
+                    _selectedTeam,
+                    _playersPerTeam,
+                    _selectedDifficulty,
+                    chosenMap);
+                return;
+            }
+
+            if (net == null) return;
+            if (net.IsClientOnly) return;
+
+            if (net.IsHostSession)
+            {
+                net.PendingMapName = chosenMap;
+                net.PendingPlayersPerTeam = _playersPerTeam;
+                net.PendingDifficulty = _selectedDifficulty;
+                net.HostStartNetworkMatch();
+                return;
+            }
+
+            if (_lobbyPlayMode == LobbyPlayMode.Lan)
+            {
+                if (net.StartLanHost(chosenMap, _selectedTeam, _playersPerTeam, _selectedDifficulty))
+                {
+                    net.HostStartNetworkMatch();
+                }
+            }
+            else if (_lobbyPlayMode == LobbyPlayMode.Steam)
+            {
+                StartSteamHostAndMatchAsync(chosenMap);
+            }
+        }
+
+        private async void StartSteamHostAndMatchAsync(string chosenMap)
+        {
+            var net = KerekeNetworkManager.Instance;
+            if (net == null) return;
+            bool ok = await net.CreateSteamLobbyAndHostAsync(chosenMap, _selectedTeam, _playersPerTeam, _selectedDifficulty);
+            if (ok && net.IsHostSession)
+            {
+                net.HostStartNetworkMatch();
+            }
+        }
+
+        private void EnsureNetworkEventsSubscribed()
+        {
+            var net = KerekeNetworkManager.Instance;
+            if (net == null) return;
+            net.OnNetworkStateChanged -= RefreshMainMenuStates;
+            net.OnNetworkStateChanged += RefreshMainMenuStates;
+            if (net.LanDiscovery != null)
+            {
+                net.LanDiscovery.OnServersChanged -= RefreshMainMenuStates;
+                net.LanDiscovery.OnServersChanged += RefreshMainMenuStates;
+            }
+        }
+
+        private void SelectLobbyPlayMode(LobbyPlayMode mode)
+        {
+            _lobbyPlayMode = mode;
+            EnsureNetworkEventsSubscribed();
+            var net = KerekeNetworkManager.Instance;
+            if (net != null)
+            {
+                if (mode == LobbyPlayMode.Solo && net.IsMultiplayer)
+                {
+                    net.ShutdownNetworkSession();
+                }
+                else if (mode == LobbyPlayMode.Lan && !net.IsHostSession && !net.IsClientOnly)
+                {
+                    net.LanDiscovery?.StartListening();
+                }
+                else if (mode == LobbyPlayMode.Steam)
+                {
+                    net.EnsureSteamInitialized();
+                    if (!net.IsHostSession && !net.IsClientOnly)
+                    {
+                        _ = net.RefreshSteamLobbiesAsync();
+                    }
+                }
+            }
+            RefreshMainMenuStates();
         }
 
         private void BuildMenuUI()
@@ -628,7 +800,7 @@ namespace StarterAssets
 
         private void BuildMainMenuPanel(Transform root)
         {
-            var card = TacticalUIHelper.CreatePanelCard(root, "MainMenuPanel", new Vector2(640f, 520f), TacticalUIHelper.PanelBg, TacticalUIHelper.PanelBorder, false);
+            var card = TacticalUIHelper.CreatePanelCard(root, "MainMenuPanel", new Vector2(640f, 540f), TacticalUIHelper.PanelBg, TacticalUIHelper.PanelBorder, false);
             _mainPanel = card.gameObject;
 
             var header = TacticalUIHelper.CreateImageRect(card.transform, "Header", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
@@ -656,7 +828,15 @@ namespace StarterAssets
 
             var lobbyBtn = TacticalUIHelper.CreateButton(card.transform, "EnterLobbyBtn", "ENTRAR AL LOBBY", 25f,
                 TacticalUIHelper.AccentGreen, TacticalUIHelper.AccentGreenHov, TacticalUIHelper.AccentGreenPrs, () => SetScreen(MenuScreen.Lobby), out _);
-            PositionTopCenter(lobbyBtn.GetComponent<RectTransform>(), -172f, 440f, 68f);
+            PositionTopCenter(lobbyBtn.GetComponent<RectTransform>(), -158f, 440f, 64f);
+
+            var tutorialBtn = TacticalUIHelper.CreateButton(card.transform, "TutorialBtn", "TUTORIAL", 22f,
+                TacticalUIHelper.BtnActive, TacticalUIHelper.BtnActiveHov, TacticalUIHelper.BtnActivePrs, () =>
+                {
+                    MatchRoundManager.Instance?.StartTutorialMode();
+                    SetScreen(MenuScreen.Playing);
+                }, out _);
+            PositionTopCenter(tutorialBtn.GetComponent<RectTransform>(), -238f, 440f, 56f);
 
             var optBtn = TacticalUIHelper.CreateButton(card.transform, "OptionsBtn", "OPCIONES Y MIRA", 21f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
@@ -664,11 +844,11 @@ namespace StarterAssets
                     _optionsReturnScreen = MenuScreen.MainMenu;
                     SetScreen(MenuScreen.Options);
                 }, out _);
-            PositionTopCenter(optBtn.GetComponent<RectTransform>(), -262f, 440f, 56f);
+            PositionTopCenter(optBtn.GetComponent<RectTransform>(), -310f, 440f, 54f);
 
             var quitBtn = TacticalUIHelper.CreateButton(card.transform, "QuitBtn", "SALIR", 21f,
                 new Color(0.36f, 0.14f, 0.14f, 1f), new Color(0.48f, 0.18f, 0.18f, 1f), new Color(0.26f, 0.10f, 0.10f, 1f), QuitGame, out _);
-            PositionTopCenter(quitBtn.GetComponent<RectTransform>(), -338f, 440f, 54f);
+            PositionTopCenter(quitBtn.GetComponent<RectTransform>(), -382f, 440f, 52f);
         }
 
         private void BuildLobbyPanel(Transform root)
@@ -676,7 +856,7 @@ namespace StarterAssets
             _lobbyRowsT.Clear();
             _lobbyRowsCT.Clear();
 
-            var card = TacticalUIHelper.CreatePanelCard(root, "LobbyPanel", new Vector2(1360f, 770f), TacticalUIHelper.PanelBg, TacticalUIHelper.GoldAccent, false);
+            var card = TacticalUIHelper.CreatePanelCard(root, "LobbyPanel", new Vector2(1360f, 780f), TacticalUIHelper.PanelBg, TacticalUIHelper.GoldAccent, false);
             _lobbyPanel = card.gameObject;
 
             var header = TacticalUIHelper.CreateImageRect(card.transform, "Header", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
@@ -684,39 +864,153 @@ namespace StarterAssets
             header.rectTransform.anchorMax = new Vector2(1f, 1f);
             header.rectTransform.pivot = new Vector2(0.5f, 1f);
             header.rectTransform.anchoredPosition = new Vector2(0f, -2f);
-            header.rectTransform.sizeDelta = new Vector2(-4f, 92f);
+            header.rectTransform.sizeDelta = new Vector2(-4f, 84f);
 
-            var title = TacticalUIHelper.CreateLabel(header.transform, "Title", "SALA DE PARTIDA (LOBBY)", 34f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Left, true, false);
+            var title = TacticalUIHelper.CreateLabel(header.transform, "Title", "SALA DE PARTIDA", 32f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Left, true, false);
             title.characterSpacing = 3f;
-            PositionTopLeft(title.rectTransform, 30f, -14f, 580f, 42f);
+            PositionTopLeft(title.rectTransform, 30f, -12f, 580f, 40f);
 
-            var sub = TacticalUIHelper.CreateLabel(header.transform, "Sub", "Configura mapa, bando, bots y revisa los equipos antes de comenzar", 16f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Left, false, false);
-            PositionTopLeft(sub.rectTransform, 30f, -56f, 740f, 26f);
+            var sub = TacticalUIHelper.CreateLabel(header.transform, "Sub", "Juega solo contra bots, en red local o en línea por Steam", 15f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Left, false, false);
+            PositionTopLeft(sub.rectTransform, 30f, -52f, 740f, 24f);
 
             var badgePill = TacticalUIHelper.CreateImageRect(header.transform, "RulesPill", TacticalUIHelper.CardBg, TacticalUIHelper.GetRoundedSprite(), false, true);
-            PositionTopLeft(badgePill.rectTransform, 880f, -20f, 446f, 52f);
-            var badgeLbl = TacticalUIHelper.CreateLabel(badgePill.transform, "RulesTxt", "MR12  •  EMPATE 15  •  CAMBIO R6  •  COMPRA 30s", 16f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Center, true, false);
+            PositionTopLeft(badgePill.rectTransform, 880f, -16f, 446f, 50f);
+            var badgeLbl = TacticalUIHelper.CreateLabel(badgePill.transform, "RulesTxt", "MR12  •  EMPATE 15  •  CAMBIO R6  •  COMPRA 15s", 16f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Center, true, false);
             StretchFill(badgeLbl.rectTransform);
+
+            // Barra superior de Modo: Solo vs Bots | Local | Online Steam
+            var modeBar = TacticalUIHelper.CreateImageRect(card.transform, "ModeBar", TacticalUIHelper.CardBg, TacticalUIHelper.GetRoundedSprite(), false, true);
+            PositionTopLeft(modeBar.rectTransform, 28f, -94f, 1304f, 46f);
+
+            _modeSoloBtn = TacticalUIHelper.CreateButton(modeBar.transform, "ModeSolo", "SOLO VS BOTS", 15f,
+                TacticalUIHelper.BtnActive, TacticalUIHelper.BtnActiveHov, TacticalUIHelper.BtnActivePrs,
+                () => SelectLobbyPlayMode(LobbyPlayMode.Solo), out _);
+            PositionTopLeft(_modeSoloBtn.GetComponent<RectTransform>(), 8f, -5f, 180f, 36f);
+
+            _modeLanBtn = TacticalUIHelper.CreateButton(modeBar.transform, "ModeLan", "LOCAL", 15f,
+                TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs,
+                () => SelectLobbyPlayMode(LobbyPlayMode.Lan), out _);
+            PositionTopLeft(_modeLanBtn.GetComponent<RectTransform>(), 196f, -5f, 180f, 36f);
+
+            _modeSteamBtn = TacticalUIHelper.CreateButton(modeBar.transform, "ModeSteam", "STEAM", 15f,
+                TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs,
+                () => SelectLobbyPlayMode(LobbyPlayMode.Steam), out _);
+            PositionTopLeft(_modeSteamBtn.GetComponent<RectTransform>(), 384f, -5f, 196f, 36f);
+
+            _netStatusLbl = TacticalUIHelper.CreateLabel(modeBar.transform, "NetStatus", "Modo un jugador", 15f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Right, true, false);
+            PositionTopLeft(_netStatusLbl.rectTransform, 596f, -8f, 540f, 30f);
+
+            _netLeaveBtn = TacticalUIHelper.CreateButton(modeBar.transform, "LeaveNetBtn", "SALIR DE SALA", 13f,
+                new Color(0.45f, 0.14f, 0.14f, 1f), new Color(0.58f, 0.18f, 0.18f, 1f), new Color(0.32f, 0.10f, 0.10f, 1f),
+                () => { KerekeNetworkManager.Instance?.ShutdownNetworkSession(); RefreshMainMenuStates(); }, out _);
+            PositionTopLeft(_netLeaveBtn.GetComponent<RectTransform>(), 1148f, -5f, 148f, 36f);
+            _netLeaveBtn.gameObject.SetActive(false);
+
+            // Barra de acciones rápidas LAN
+            var lanRow = TacticalUIHelper.CreateImageRect(card.transform, "LanControlsRow", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
+            _lanControlsRow = lanRow.gameObject;
+            PositionTopLeft(lanRow.rectTransform, 28f, -146f, 1304f, 46f);
+
+            var lanHostBtn = TacticalUIHelper.CreateButton(lanRow.transform, "LanHostBtn", "CREAR SALA LAN", 15f,
+                TacticalUIHelper.AccentGreen, TacticalUIHelper.AccentGreenHov, TacticalUIHelper.AccentGreenPrs, () =>
+                {
+                    RefreshAvailableMapsList();
+                    KerekeNetworkManager.Instance?.StartLanHost(_availableMaps[_selectedMapIndex], _selectedTeam, _playersPerTeam, _selectedDifficulty);
+                }, out _);
+            PositionTopLeft(lanHostBtn.GetComponent<RectTransform>(), 8f, -5f, 210f, 36f);
+
+            var ipBoxImg = TacticalUIHelper.CreateImageRect(lanRow.transform, "LanIpBox", TacticalUIHelper.CardBg, TacticalUIHelper.GetRoundedSprite(), false, true);
+            PositionTopLeft(ipBoxImg.rectTransform, 234f, -5f, 260f, 36f);
+            var ipArea = TacticalUIHelper.CreateRect(ipBoxImg.transform, "Area", Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            ipArea.offsetMin = new Vector2(10f, 3f);
+            ipArea.offsetMax = new Vector2(-10f, -3f);
+            ipArea.gameObject.AddComponent<RectMask2D>();
+            var ipPh = TacticalUIHelper.CreateLabel(ipArea, "PH", "Ingresa la IP", 15f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Left, false, false);
+            StretchFill(ipPh.rectTransform);
+            var ipTxt = TacticalUIHelper.CreateLabel(ipArea, "Txt", "127.0.0.1", 16f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Left, true, false);
+            ipTxt.textWrappingMode = TextWrappingModes.NoWrap;
+            StretchFill(ipTxt.rectTransform);
+            _lanIpInput = ipBoxImg.gameObject.AddComponent<TMP_InputField>();
+            _lanIpInput.targetGraphic = ipBoxImg;
+            _lanIpInput.textViewport = ipArea;
+            _lanIpInput.textComponent = ipTxt;
+            _lanIpInput.placeholder = ipPh;
+            _lanIpInput.fontAsset = TacticalUIHelper.GetUIFont();
+            _lanIpInput.pointSize = 16f;
+            _lanIpInput.characterLimit = 32;
+            _lanIpInput.lineType = TMP_InputField.LineType.SingleLine;
+            _lanIpInput.SetTextWithoutNotify("127.0.0.1");
+
+            var lanJoinIpBtn = TacticalUIHelper.CreateButton(lanRow.transform, "LanJoinIpBtn", "UNIRSE POR IP", 15f,
+                TacticalUIHelper.BtnActive, TacticalUIHelper.BtnActiveHov, TacticalUIHelper.BtnActivePrs, () =>
+                {
+                    string ip = _lanIpInput != null ? _lanIpInput.text : "127.0.0.1";
+                    KerekeNetworkManager.Instance?.JoinLanMatch(ip);
+                }, out _);
+            PositionTopLeft(lanJoinIpBtn.GetComponent<RectTransform>(), 504f, -5f, 180f, 36f);
+
+            var lanScanBtn = TacticalUIHelper.CreateButton(lanRow.transform, "LanScanBtn", "BUSCAR SALAS LAN", 15f,
+                TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
+                {
+                    KerekeNetworkManager.Instance?.LanDiscovery?.StartListening();
+                    RefreshMainMenuStates();
+                }, out _);
+            PositionTopLeft(lanScanBtn.GetComponent<RectTransform>(), 696f, -5f, 200f, 36f);
+
+            var lanHintLbl = TacticalUIHelper.CreateLabel(lanRow.transform, "LanHint", "1) Crea sala o únete  •  2) Pulsa INICIAR PARTIDA", 13f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Right, false, false);
+            PositionTopLeft(lanHintLbl.rectTransform, 908f, -10f, 384f, 26f);
+
+            // Barra de acciones rápidas STEAM
+            var steamRow = TacticalUIHelper.CreateImageRect(card.transform, "SteamControlsRow", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
+            _steamControlsRow = steamRow.gameObject;
+            PositionTopLeft(steamRow.rectTransform, 28f, -146f, 1304f, 46f);
+
+            var steamHostBtn = TacticalUIHelper.CreateButton(steamRow.transform, "SteamHostBtn", "CREAR SALA STEAM", 15f,
+                TacticalUIHelper.AccentGreen, TacticalUIHelper.AccentGreenHov, TacticalUIHelper.AccentGreenPrs, () =>
+                {
+                    RefreshAvailableMapsList();
+                    _ = KerekeNetworkManager.Instance?.CreateSteamLobbyAndHostAsync(_availableMaps[_selectedMapIndex], _selectedTeam, _playersPerTeam, _selectedDifficulty);
+                }, out _);
+            PositionTopLeft(steamHostBtn.GetComponent<RectTransform>(), 8f, -5f, 220f, 36f);
+
+            _steamInviteBtn = TacticalUIHelper.CreateButton(steamRow.transform, "SteamInviteBtn", "INVITAR POR STEAM", 15f,
+                TacticalUIHelper.BtnActive, TacticalUIHelper.BtnActiveHov, TacticalUIHelper.BtnActivePrs, () =>
+                {
+                    RefreshAvailableMapsList();
+                    _ = KerekeNetworkManager.Instance?.OpenSteamInviteOverlayOrCreateAsync(_availableMaps[_selectedMapIndex], _selectedTeam, _playersPerTeam, _selectedDifficulty);
+                }, out _);
+            PositionTopLeft(_steamInviteBtn.GetComponent<RectTransform>(), 240f, -5f, 250f, 36f);
+
+            var steamFindBtn = TacticalUIHelper.CreateButton(steamRow.transform, "SteamFindBtn", "BUSCAR SALAS STEAM", 15f,
+                TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
+                {
+                    _ = KerekeNetworkManager.Instance?.RefreshSteamLobbiesAsync();
+                }, out _);
+            PositionTopLeft(steamFindBtn.GetComponent<RectTransform>(), 502f, -5f, 230f, 36f);
+
+            var steamHintLbl = TacticalUIHelper.CreateLabel(steamRow.transform, "SteamHint", "Con Steam abierto: Crea sala, invita amigos y pulsa INICIAR PARTIDA", 13f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Right, false, false);
+            PositionTopLeft(steamHintLbl.rectTransform, 742f, -10f, 550f, 26f);
 
             // Columna izquierda: Configuración de partida
             var cfgBox = TacticalUIHelper.CreateImageRect(card.transform, "SetupCard", TacticalUIHelper.CardBg, TacticalUIHelper.GetRoundedSprite(), false, true);
-            PositionTopLeft(cfgBox.rectTransform, 28f, -114f, 536f, 540f);
+            PositionTopLeft(cfgBox.rectTransform, 28f, -200f, 536f, 498f);
 
             var cfgTitle = TacticalUIHelper.CreateLabel(cfgBox.transform, "CfgHdr", "CONFIGURACIÓN DE PARTIDA", 20f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Left, true, false);
-            PositionTopLeft(cfgTitle.rectTransform, 24f, -18f, 460f, 30f);
+            PositionTopLeft(cfgTitle.rectTransform, 24f, -14f, 460f, 28f);
 
-            float y = -68f;
-            float step = 82f;
+            float y = -54f;
+            float step = 72f;
 
             AddRowLabel(cfgBox.transform, "Mapa:", 24f, y);
-            var mapBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "LobbyMapBtn", _availableMaps[_selectedMapIndex], 18f,
+            _lobbyMapBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "LobbyMapBtn", _availableMaps[_selectedMapIndex], 18f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     RefreshAvailableMapsList();
                     _selectedMapIndex = (_selectedMapIndex + 1) % Mathf.Max(1, _availableMaps.Count);
+                    KerekeNetworkManager.Instance?.UpdateHostLobbyMetadata(_availableMaps[_selectedMapIndex], _playersPerTeam, _selectedDifficulty);
                     RefreshMainMenuStates();
                 }, out _mapBtnLbl);
-            PositionTopLeft(mapBtn.GetComponent<RectTransform>(), 200f, y, 312f, 48f);
+            PositionTopLeft(_lobbyMapBtn.GetComponent<RectTransform>(), 200f, y, 312f, 44f);
             y -= step;
 
             AddRowLabel(cfgBox.transform, "Tu Bando:", 24f, y);
@@ -724,40 +1018,44 @@ namespace StarterAssets
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     _selectedTeam = PlayerTeam.Terrorist;
+                    NetworkPlayerAvatar.LocalAvatar?.RequestSetTeamRpc((int)_selectedTeam);
                     RefreshMainMenuStates();
                 }, out _teamTLbl);
-            PositionTopLeft(_teamTBtn.GetComponent<RectTransform>(), 200f, y, 150f, 48f);
+            PositionTopLeft(_teamTBtn.GetComponent<RectTransform>(), 200f, y, 150f, 44f);
 
             _teamCTBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "TeamCTBtn", "POLICÍA", 17f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     _selectedTeam = PlayerTeam.CounterTerrorist;
+                    NetworkPlayerAvatar.LocalAvatar?.RequestSetTeamRpc((int)_selectedTeam);
                     RefreshMainMenuStates();
                 }, out _teamCTLbl);
-            PositionTopLeft(_teamCTBtn.GetComponent<RectTransform>(), 362f, y, 150f, 48f);
+            PositionTopLeft(_teamCTBtn.GetComponent<RectTransform>(), 362f, y, 150f, 44f);
             y -= step;
 
             AddRowLabel(cfgBox.transform, "Jugadores:", 24f, y);
-            var minusBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "MinusBtn", "-", 26f,
+            _lobbyMinusBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "MinusBtn", "-", 26f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     _playersPerTeam = Mathf.Max(1, _playersPerTeam - 1);
+                    KerekeNetworkManager.Instance?.UpdateHostLobbyMetadata(_availableMaps[_selectedMapIndex], _playersPerTeam, _selectedDifficulty);
                     RefreshMainMenuStates();
                 }, out _);
-            PositionTopLeft(minusBtn.GetComponent<RectTransform>(), 200f, y, 56f, 48f);
+            PositionTopLeft(_lobbyMinusBtn.GetComponent<RectTransform>(), 200f, y, 56f, 44f);
 
             var countBg = TacticalUIHelper.CreateImageRect(cfgBox.transform, "CountBg", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
-            PositionTopLeft(countBg.rectTransform, 266f, y, 180f, 48f);
+            PositionTopLeft(countBg.rectTransform, 266f, y, 180f, 44f);
             _countLbl = TacticalUIHelper.CreateLabel(countBg.transform, "CountText", "3 vs 3", 23f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Center, true, false);
             StretchFill(_countLbl.rectTransform);
 
-            var plusBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "PlusBtn", "+", 26f,
+            _lobbyPlusBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "PlusBtn", "+", 26f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     _playersPerTeam = Mathf.Min(12, _playersPerTeam + 1);
+                    KerekeNetworkManager.Instance?.UpdateHostLobbyMetadata(_availableMaps[_selectedMapIndex], _playersPerTeam, _selectedDifficulty);
                     RefreshMainMenuStates();
                 }, out _);
-            PositionTopLeft(plusBtn.GetComponent<RectTransform>(), 456f, y, 56f, 48f);
+            PositionTopLeft(_lobbyPlusBtn.GetComponent<RectTransform>(), 456f, y, 56f, 44f);
             y -= step;
 
             AddRowLabel(cfgBox.transform, "Dificultad:", 24f, y);
@@ -766,55 +1064,75 @@ namespace StarterAssets
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     _selectedDifficulty = BotDifficulty.Facil;
+                    KerekeNetworkManager.Instance?.UpdateHostLobbyMetadata(_availableMaps[_selectedMapIndex], _playersPerTeam, _selectedDifficulty);
                     RefreshMainMenuStates();
                 }, out _);
-            PositionTopLeft(_diffEasyBtn.GetComponent<RectTransform>(), 200f, y, dw, 48f);
+            PositionTopLeft(_diffEasyBtn.GetComponent<RectTransform>(), 200f, y, dw, 44f);
 
             _diffNormalBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "DiffNormal", "Normal", 17f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     _selectedDifficulty = BotDifficulty.Normal;
+                    KerekeNetworkManager.Instance?.UpdateHostLobbyMetadata(_availableMaps[_selectedMapIndex], _playersPerTeam, _selectedDifficulty);
                     RefreshMainMenuStates();
                 }, out _);
-            PositionTopLeft(_diffNormalBtn.GetComponent<RectTransform>(), 307f, y, dw, 48f);
+            PositionTopLeft(_diffNormalBtn.GetComponent<RectTransform>(), 307f, y, dw, 44f);
 
             _diffHardBtn = TacticalUIHelper.CreateButton(cfgBox.transform, "DiffHard", "Difícil", 17f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
                 {
                     _selectedDifficulty = BotDifficulty.Dificil;
+                    KerekeNetworkManager.Instance?.UpdateHostLobbyMetadata(_availableMaps[_selectedMapIndex], _playersPerTeam, _selectedDifficulty);
                     RefreshMainMenuStates();
                 }, out _);
-            PositionTopLeft(_diffHardBtn.GetComponent<RectTransform>(), 414f, y, dw, 48f);
+            PositionTopLeft(_diffHardBtn.GetComponent<RectTransform>(), 414f, y, dw, 44f);
 
+            // Panel inferior izquierdo: Resumen del mapa (Solo/Conectado) o Salas detectadas (LAN/Steam)
             var mapInfoCard = TacticalUIHelper.CreateImageRect(cfgBox.transform, "MapSummary", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
-            PositionTopLeft(mapInfoCard.rectTransform, 24f, -402f, 488f, 114f);
+            PositionTopLeft(mapInfoCard.rectTransform, 24f, -342f, 488f, 142f);
             _lobbyMapInfoLbl = TacticalUIHelper.CreateLabel(mapInfoCard.transform, "MapInfoTxt", "", 15f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.TopLeft, false, false);
             StretchFill(_lobbyMapInfoLbl.rectTransform);
             _lobbyMapInfoLbl.rectTransform.offsetMin = new Vector2(16f, 12f);
             _lobbyMapInfoLbl.rectTransform.offsetMax = new Vector2(-16f, -12f);
 
+            var roomsContainer = TacticalUIHelper.CreateRect(mapInfoCard.transform, "NetRoomsBox", Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            _netRoomsBox = roomsContainer.gameObject;
+            var roomsHdr = TacticalUIHelper.CreateLabel(roomsContainer, "RoomsHdr", "SALAS DISPONIBLES:", 13f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Left, true, false);
+            PositionTopLeft(roomsHdr.rectTransform, 14f, -8f, 460f, 20f);
+            for (int r = 0; r < 3; r++)
+            {
+                int rIdx = r;
+                var rb = TacticalUIHelper.CreateButton(roomsContainer, $"NetRoomBtn_{r}", "", 14f,
+                    TacticalUIHelper.CardBg, TacticalUIHelper.BtnActiveHov, TacticalUIHelper.BtnActivePrs,
+                    () => JoinDiscoveredRoomByIndex(rIdx), out _netRoomLbls[r]);
+                PositionTopLeft(rb.GetComponent<RectTransform>(), 14f, -34f - r * 38f, 460f, 34f);
+                _netRoomBtns[r] = rb;
+            }
+            _netRoomsBox.SetActive(false);
+
             // Columna derecha: Alineación en vivo T vs CT (hasta 12v12)
             var rosterCard = TacticalUIHelper.CreateImageRect(card.transform, "RosterCard", TacticalUIHelper.CardBg, TacticalUIHelper.GetRoundedSprite(), false, true);
-            PositionTopLeft(rosterCard.rectTransform, 588f, -114f, 744f, 540f);
+            PositionTopLeft(rosterCard.rectTransform, 588f, -200f, 744f, 498f);
 
             var rTitle = TacticalUIHelper.CreateLabel(rosterCard.transform, "RosterHdr", "EQUIPOS EN SALA", 20f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Left, true, false);
-            PositionTopLeft(rTitle.rectTransform, 22f, -18f, 360f, 32f);
+            PositionTopLeft(rTitle.rectTransform, 22f, -16f, 360f, 30f);
 
             var swapBtn = TacticalUIHelper.CreateButton(rosterCard.transform, "SwapTeamBtn", "CAMBIAR DE BANDO", 15f,
                 TacticalUIHelper.BtnActive, TacticalUIHelper.BtnActiveHov, TacticalUIHelper.BtnActivePrs, () =>
                 {
                     _selectedTeam = _selectedTeam == PlayerTeam.Terrorist ? PlayerTeam.CounterTerrorist : PlayerTeam.Terrorist;
+                    NetworkPlayerAvatar.LocalAvatar?.RequestSetTeamRpc((int)_selectedTeam);
                     RefreshMainMenuStates();
                 }, out _);
-            PositionTopLeft(swapBtn.GetComponent<RectTransform>(), 506f, -14f, 214f, 38f);
+            PositionTopLeft(swapBtn.GetComponent<RectTransform>(), 506f, -12f, 214f, 36f);
 
-            BuildLobbyTeamColumn(rosterCard.transform, "TERRORISTAS (ATACANTES)", TacticalUIHelper.TeamTColor, 22f, _lobbyRowsT);
-            BuildLobbyTeamColumn(rosterCard.transform, "POLICÍAS SWAT (DEFENSORES)", TacticalUIHelper.TeamCTColor, 384f, _lobbyRowsCT);
+            BuildLobbyTeamColumn(rosterCard.transform, "TERRORISTAS", TacticalUIHelper.TeamTColor, 22f, _lobbyRowsT);
+            BuildLobbyTeamColumn(rosterCard.transform, "POLICÍAS SWAT", TacticalUIHelper.TeamCTColor, 384f, _lobbyRowsCT);
 
             // Botonera inferior
             var backMainBtn = TacticalUIHelper.CreateButton(card.transform, "BackMainBtn", "MENÚ PRINCIPAL", 19f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () => SetScreen(MenuScreen.MainMenu), out _);
-            PositionTopLeft(backMainBtn.GetComponent<RectTransform>(), 28f, -682f, 260f, 58f);
+            PositionTopLeft(backMainBtn.GetComponent<RectTransform>(), 28f, -710f, 260f, 54f);
 
             var lobbyOptBtn = TacticalUIHelper.CreateButton(card.transform, "LobbyOptBtn", "OPCIONES Y MIRA", 19f,
                 TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
@@ -822,24 +1140,45 @@ namespace StarterAssets
                     _optionsReturnScreen = MenuScreen.Lobby;
                     SetScreen(MenuScreen.Options);
                 }, out _);
-            PositionTopLeft(lobbyOptBtn.GetComponent<RectTransform>(), 310f, -682f, 280f, 58f);
+            PositionTopLeft(lobbyOptBtn.GetComponent<RectTransform>(), 310f, -710f, 280f, 54f);
 
-            var startMatchBtn = TacticalUIHelper.CreateButton(card.transform, "StartMatchBtn", "INICIAR PARTIDA", 24f,
-                TacticalUIHelper.AccentGreen, TacticalUIHelper.AccentGreenHov, TacticalUIHelper.AccentGreenPrs, StartConfiguredMatch, out _);
-            PositionTopLeft(startMatchBtn.GetComponent<RectTransform>(), 860f, -678f, 472f, 64f);
+            _startMatchBtn = TacticalUIHelper.CreateButton(card.transform, "StartMatchBtn", "INICIAR PARTIDA", 24f,
+                TacticalUIHelper.AccentGreen, TacticalUIHelper.AccentGreenHov, TacticalUIHelper.AccentGreenPrs, StartConfiguredMatch, out _startMatchLbl);
+            PositionTopLeft(_startMatchBtn.GetComponent<RectTransform>(), 860f, -708f, 472f, 56f);
 
             RefreshMainMenuStates();
+        }
+
+        private void JoinDiscoveredRoomByIndex(int index)
+        {
+            var net = KerekeNetworkManager.Instance;
+            if (net == null) return;
+            if (_lobbyPlayMode == LobbyPlayMode.Lan)
+            {
+                var list = net.LanDiscovery.DiscoveredServers;
+                if (index >= 0 && index < list.Count)
+                {
+                    net.JoinLanMatch(list[index].IpAddress, list[index].Port);
+                }
+            }
+            else if (_lobbyPlayMode == LobbyPlayMode.Steam)
+            {
+                if (index >= 0 && index < net.FoundSteamLobbies.Count)
+                {
+                    _ = net.JoinSteamLobbyAsync(net.FoundSteamLobbies[index].Lobby);
+                }
+            }
         }
 
         private static void BuildLobbyTeamColumn(Transform parent, string title, Color col, float x, List<TextMeshProUGUI> targetRows)
         {
             var hdr = TacticalUIHelper.CreateLabel(parent, "Col_" + title, title, 15f, col, TextAlignmentOptions.Left, true, false);
-            PositionTopLeft(hdr.rectTransform, x, -64f, 340f, 24f);
+            PositionTopLeft(hdr.rectTransform, x, -58f, 340f, 24f);
 
             for (int i = 0; i < 12; i++)
             {
                 var rowBg = TacticalUIHelper.CreateImageRect(parent, $"Slot_{title}_{i}", new Color(0.06f, 0.08f, 0.11f, 0.90f), TacticalUIHelper.GetRoundedSprite(), false, true);
-                PositionTopLeft(rowBg.rectTransform, x, -92f - i * 36f, 338f, 32f);
+                PositionTopLeft(rowBg.rectTransform, x, -86f - i * 33f, 338f, 29f);
                 var lbl = TacticalUIHelper.CreateLabel(rowBg.transform, "Lbl", "", 15f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.Left, true, false);
                 lbl.textWrappingMode = TextWrappingModes.NoWrap;
                 lbl.overflowMode = TextOverflowModes.Truncate;
@@ -854,7 +1193,7 @@ namespace StarterAssets
         {
             _chColorBtns.Clear();
             _rebindWidgets.Clear();
-            var card = TacticalUIHelper.CreatePanelCard(root, "OptionsPanel", new Vector2(940f, 780f), TacticalUIHelper.PanelBg, TacticalUIHelper.GoldAccent, false);
+            var card = TacticalUIHelper.CreatePanelCard(root, "OptionsPanel", new Vector2(940f, 890f), TacticalUIHelper.PanelBg, TacticalUIHelper.GoldAccent, false);
             _optionsPanel = card.gameObject;
 
             var header = TacticalUIHelper.CreateImageRect(card.transform, "Header", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
@@ -871,7 +1210,7 @@ namespace StarterAssets
             // Pestañas superiores: General | Mira | Controles
             _optTabBtns = new UnityEngine.UI.Button[3];
             _optTabPages = new GameObject[3];
-            string[] tabTitles = { "GENERAL", "MIRA (CROSSHAIR)", "CONTROLES" };
+            string[] tabTitles = { "GENERAL", "MIRA", "CONTROLES" };
             for (int i = 0; i < 3; i++)
             {
                 int cap = i;
@@ -882,22 +1221,28 @@ namespace StarterAssets
             }
 
             // Tab 0: General
-            var genPage = TacticalUIHelper.CreateRect(card.transform, "Page_General", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(0f, 540f));
+            var genPage = TacticalUIHelper.CreateRect(card.transform, "Page_General", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(0f, 640f));
             _optTabPages[0] = genPage.gameObject;
-            BuildPlayerNameRow(genPage, -12f, 840f);
-            float y = -108f;
+            BuildPlayerNameRow(genPage, -10f, 840f);
+            float y = -102f;
             BuildSliderRow(genPage, "Sensibilidad del ratón", y, 0.2f, 4.0f, _sensitivity,
                 v => { _sensitivity = v; ApplyUserOptions(); RefreshOptionLabels(); }, out _sensSlider, out _sensValLbl, 840f);
-            y -= 92f;
+            y -= 76f;
             BuildSliderRow(genPage, "Volumen general", y, 0f, 1f, _volume,
                 v => { _volume = v; ApplyUserOptions(); RefreshOptionLabels(); }, out _volSlider, out _volValLbl, 840f);
-            y -= 92f;
-            BuildSliderRow(genPage, "Campo de visión (FOV)", y, 60f, 100f, _fov,
+            y -= 76f;
+            BuildSliderRow(genPage, "Volumen de disparos", y, 0f, 1f, TacticalAudioSettings.ShotsVolume,
+                v => { TacticalAudioSettings.SetShotsVolume(v, true); TacticalAudioSettings.SaveAll(); RefreshOptionLabels(); }, out _shotsVolSlider, out _shotsVolValLbl, 402f, 40f);
+            BuildSliderRow(genPage, "Volumen de pasos", y, 0f, 1f, TacticalAudioSettings.StepsVolume,
+                v => { TacticalAudioSettings.SetStepsVolume(v, true); TacticalAudioSettings.SaveAll(); RefreshOptionLabels(); }, out _stepsVolSlider, out _stepsVolValLbl, 402f, 478f);
+            y -= 76f;
+            BuildSliderRow(genPage, "Campo de visión", y, 60f, 100f, _fov,
                 v => { _fov = v; ApplyUserOptions(); RefreshOptionLabels(); }, out _fovSlider, out _fovValLbl, 840f);
-            BuildResolutionRow(genPage, -388f, 840f);
+            BuildResolutionRow(genPage, -414f, 840f);
+            BuildGraphicsQualityRow(genPage, -514f, 840f);
 
             // Tab 1: Mira (Crosshair) + Vista previa en vivo
-            var chPage = TacticalUIHelper.CreateRect(card.transform, "Page_Crosshair", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(0f, 540f));
+            var chPage = TacticalUIHelper.CreateRect(card.transform, "Page_Crosshair", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(0f, 640f));
             _optTabPages[1] = chPage.gameObject;
 
             var colorCap = TacticalUIHelper.CreateLabel(chPage, "CHColorCap", "Color de mira:", 20f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.Left, true, false);
@@ -960,13 +1305,13 @@ namespace StarterAssets
             _chPrevDot = CreatePreviewTick(prevBox.transform, "PrevDot");
 
             // Tab 2: Controles interactivos reconfigurables
-            var ctrlPage = TacticalUIHelper.CreateRect(card.transform, "Page_Controls", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(0f, 540f));
+            var ctrlPage = TacticalUIHelper.CreateRect(card.transform, "Page_Controls", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(0f, 640f));
             _optTabPages[2] = ctrlPage.gameObject;
             BuildControlsGuidePage(ctrlPage);
 
             var backBtn = TacticalUIHelper.CreateButton(card.transform, "BackBtn", "VOLVER [Esc]", 22f,
                 TacticalUIHelper.AccentGreen, TacticalUIHelper.AccentGreenHov, TacticalUIHelper.AccentGreenPrs, () => SetScreen(_optionsReturnScreen), out _);
-            PositionTopCenter(backBtn.GetComponent<RectTransform>(), -704f, 340f, 54f);
+            PositionTopCenter(backBtn.GetComponent<RectTransform>(), -814f, 340f, 54f);
 
             SelectOptionsTab(0);
             RefreshOptionLabels();
@@ -1024,7 +1369,7 @@ namespace StarterAssets
                 }, out _);
             PositionTopLeft(resetBtn.GetComponent<RectTransform>(), 482f, -8f - 10 * 43f, 424f, 38f);
 
-            _rebindHintLbl = TacticalUIHelper.CreateLabel(parent, "RebindHint", "Haz clic en un botón para reasignar la tecla o botón de ratón (Esc cancela)", 15f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Center, false, false);
+            _rebindHintLbl = TacticalUIHelper.CreateLabel(parent, "RebindHint", "Haz clic en un botón para reasignar la tecla o botón de ratón", 15f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Center, false, false);
             PositionTopLeft(_rebindHintLbl.rectTransform, 34f, -490f, 872f, 30f);
         }
 
@@ -1101,9 +1446,19 @@ namespace StarterAssets
                     _playerNameInput.SetTextWithoutNotify(_playerName);
                     return;
                 }
-                string clean = string.IsNullOrWhiteSpace(val) ? "Jugador" : val.Trim();
-                _playerName = clean;
-                PlayerPrefs.SetString(PlayerNamePrefKey, clean);
+                string clean = string.IsNullOrWhiteSpace(val) ? string.Empty : val.Trim();
+                if (string.IsNullOrEmpty(clean) || string.Equals(clean, "Jugador", StringComparison.OrdinalIgnoreCase))
+                {
+                    PlayerPrefs.DeleteKey(PlayerNameCustomPrefKey);
+                    PlayerPrefs.DeleteKey(PlayerNamePrefKey);
+                    _playerName = GetSavedPlayerName();
+                }
+                else
+                {
+                    _playerName = clean.Length > 18 ? clean.Substring(0, 18) : clean;
+                    PlayerPrefs.SetString(PlayerNamePrefKey, _playerName);
+                    PlayerPrefs.SetInt(PlayerNameCustomPrefKey, 1);
+                }
                 RefreshMainMenuStates();
             });
             _playerNameInput.onEndEdit.AddListener(val =>
@@ -1113,11 +1468,21 @@ namespace StarterAssets
                     _playerNameInput.SetTextWithoutNotify(_playerName);
                     return;
                 }
-                string clean = string.IsNullOrWhiteSpace(val) ? "Jugador" : val.Trim();
+                string clean = string.IsNullOrWhiteSpace(val) ? string.Empty : val.Trim();
                 if (clean.Length > 18) clean = clean.Substring(0, 18);
-                _playerName = clean;
-                _playerNameInput.SetTextWithoutNotify(clean);
-                PlayerPrefs.SetString(PlayerNamePrefKey, clean);
+                if (string.IsNullOrEmpty(clean) || string.Equals(clean, "Jugador", StringComparison.OrdinalIgnoreCase))
+                {
+                    PlayerPrefs.DeleteKey(PlayerNameCustomPrefKey);
+                    PlayerPrefs.DeleteKey(PlayerNamePrefKey);
+                    _playerName = GetSavedPlayerName();
+                }
+                else
+                {
+                    _playerName = clean;
+                    PlayerPrefs.SetString(PlayerNamePrefKey, clean);
+                    PlayerPrefs.SetInt(PlayerNameCustomPrefKey, 1);
+                }
+                _playerNameInput.SetTextWithoutNotify(_playerName);
                 PlayerPrefs.Save();
                 RefreshMainMenuStates();
             });
@@ -1171,16 +1536,62 @@ namespace StarterAssets
             PositionTopLeft(modeBtn.GetComponent<RectTransform>(), 546f, ctrlY, 334f, 46f);
         }
 
-        private void BuildSliderRow(Transform parent, string caption, float topY, float min, float max, float val, Action<float> onChanged, out UnityEngine.UI.Slider slider, out TextMeshProUGUI valLbl, float totalWidth = 642f)
+        private void BuildGraphicsQualityRow(Transform parent, float topY, float totalWidth)
+        {
+            var gfxCap = TacticalUIHelper.CreateLabel(parent, "Gfx_Cap", "Calidad gráfica", 20f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.Left, true, false);
+            PositionTopLeft(gfxCap.rectTransform, 40f, topY, 470f, 30f);
+
+            var fpsCap = TacticalUIHelper.CreateLabel(parent, "Fps_Cap", "Límite de FPS", 20f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.Left, true, false);
+            PositionTopLeft(fpsCap.rectTransform, 546f, topY, totalWidth - 506f, 30f);
+
+            float ctrlY = topY - 36f;
+            _gfxLowBtn = TacticalUIHelper.CreateButton(parent, "GfxLowBtn", "Bajo", 17f,
+                TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
+                {
+                    TacticalGraphicsSettings.SetPreset(GraphicsQualityPreset.BajoCanaima, true);
+                    RefreshOptionLabels();
+                }, out _);
+            PositionTopLeft(_gfxLowBtn.GetComponent<RectTransform>(), 40f, ctrlY, 150f, 44f);
+
+            _gfxMedBtn = TacticalUIHelper.CreateButton(parent, "GfxMedBtn", "Medio", 17f,
+                TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
+                {
+                    TacticalGraphicsSettings.SetPreset(GraphicsQualityPreset.Medio, true);
+                    RefreshOptionLabels();
+                }, out _);
+            PositionTopLeft(_gfxMedBtn.GetComponent<RectTransform>(), 199f, ctrlY, 150f, 44f);
+
+            _gfxHighBtn = TacticalUIHelper.CreateButton(parent, "GfxHighBtn", "Alto", 17f,
+                TacticalUIHelper.BtnNeutral, TacticalUIHelper.BtnNeutralHov, TacticalUIHelper.BtnNeutralPrs, () =>
+                {
+                    TacticalGraphicsSettings.SetPreset(GraphicsQualityPreset.Alto, true);
+                    RefreshOptionLabels();
+                }, out _);
+            PositionTopLeft(_gfxHighBtn.GetComponent<RectTransform>(), 358f, ctrlY, 150f, 44f);
+
+            _fpsCapBtn = TacticalUIHelper.CreateButton(parent, "FpsCapBtn", TacticalGraphicsSettings.GetFpsCapLabel(TacticalGraphicsSettings.CurrentFpsCap), 18f,
+                TacticalUIHelper.BtnActive, TacticalUIHelper.BtnActiveHov, TacticalUIHelper.BtnActivePrs, () =>
+                {
+                    int next = ((int)TacticalGraphicsSettings.CurrentFpsCap + 1) % 3;
+                    TacticalGraphicsSettings.SetFpsCap((FpsCapMode)next, true);
+                    RefreshOptionLabels();
+                }, out _fpsCapBtnLbl);
+            PositionTopLeft(_fpsCapBtn.GetComponent<RectTransform>(), 546f, ctrlY, 334f, 44f);
+
+            _gfxHintLbl = TacticalUIHelper.CreateLabel(parent, "Gfx_Hint", "", 14f, TacticalUIHelper.TextMuted, TextAlignmentOptions.Left, false, false);
+            PositionTopLeft(_gfxHintLbl.rectTransform, 40f, ctrlY - 50f, totalWidth, 26f);
+        }
+
+        private void BuildSliderRow(Transform parent, string caption, float topY, float min, float max, float val, Action<float> onChanged, out UnityEngine.UI.Slider slider, out TextMeshProUGUI valLbl, float totalWidth = 642f, float leftX = 40f)
         {
             var cap = TacticalUIHelper.CreateLabel(parent, caption + "_Cap", caption, 20f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.Left, true, false);
-            PositionTopLeft(cap.rectTransform, 40f, topY, totalWidth - 130f, 32f);
+            PositionTopLeft(cap.rectTransform, leftX, topY, totalWidth - 96f, 32f);
 
             valLbl = TacticalUIHelper.CreateLabel(parent, caption + "_Val", "", 20f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Right, true, false);
-            PositionTopLeft(valLbl.rectTransform, 40f + totalWidth - 120f, topY, 120f, 32f);
+            PositionTopLeft(valLbl.rectTransform, leftX + totalWidth - 96f, topY, 96f, 32f);
 
             slider = TacticalUIHelper.CreateSlider(parent, caption + "_Slider", min, max, val, onChanged);
-            PositionTopLeft(slider.GetComponent<RectTransform>(), 40f, topY - 36f, totalWidth, 30f);
+            PositionTopLeft(slider.GetComponent<RectTransform>(), leftX, topY - 36f, totalWidth, 30f);
         }
 
         private void BuildPausePanel(Transform root)
@@ -1330,14 +1741,6 @@ namespace StarterAssets
                 TryRefundLastItem, out _buyUndoLbl);
             PositionTopLeft(_buyUndoBtn.GetComponent<RectTransform>(), 24f, -484f, 220f, 38f);
 
-            _buyStartNowBtn = TacticalUIHelper.CreateButton(card.transform, "StartNowBtn", "Iniciar ronda [Enter]", 15f,
-                new Color(0.14f, 0.36f, 0.20f, 0.95f), new Color(0.20f, 0.50f, 0.28f, 1f), new Color(0.10f, 0.26f, 0.15f, 1f), () =>
-                {
-                    MatchRoundManager.Instance?.SkipBuyFreezePhase();
-                    SetScreen(MenuScreen.Playing);
-                }, out _);
-            PositionTopLeft(_buyStartNowBtn.GetComponent<RectTransform>(), 636f, -484f, 200f, 38f);
-
             var closeBtn = TacticalUIHelper.CreateButton(card.transform, "CloseBtn", "Cerrar [B]", 15f,
                 new Color(0.14f, 0.16f, 0.18f, 0.9f), new Color(0.24f, 0.28f, 0.32f, 1f), new Color(0.10f, 0.12f, 0.14f, 1f),
                 () => SetScreen(MenuScreen.Playing), out _);
@@ -1426,6 +1829,19 @@ namespace StarterAssets
             _selectedMapIndex = idx >= 0 ? idx : 0;
         }
 
+        public void ApplyNetworkLobbyConfigFromHost(string mapName, int playersPerTeam, BotDifficulty diff)
+        {
+            RefreshAvailableMapsList();
+            if (!string.IsNullOrEmpty(mapName) && _availableMaps.Count > 0)
+            {
+                int idx = _availableMaps.FindIndex(m => string.Equals(m, mapName, System.StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0) _selectedMapIndex = idx;
+            }
+            _playersPerTeam = Mathf.Clamp(playersPerTeam, 1, 12);
+            _selectedDifficulty = diff;
+            RefreshMainMenuStates();
+        }
+
         private void RefreshMainMenuStates()
         {
             RefreshAvailableMapsList();
@@ -1450,17 +1866,116 @@ namespace StarterAssets
             SetDifficultyBtn(_diffHardBtn, _selectedDifficulty == BotDifficulty.Dificil);
 
             string mapSelected = (_availableMaps.Count > 0 && _selectedMapIndex < _availableMaps.Count) ? _availableMaps[_selectedMapIndex] : string.Empty;
+            var net = KerekeNetworkManager.Instance;
+            bool inNetRoom = net != null && (net.IsHostSession || net.IsClientOnly);
+            bool browsingNet = _lobbyPlayMode != LobbyPlayMode.Solo && !inNetRoom;
+
+            SetDifficultyBtn(_modeSoloBtn, _lobbyPlayMode == LobbyPlayMode.Solo);
+            SetDifficultyBtn(_modeLanBtn, _lobbyPlayMode == LobbyPlayMode.Lan);
+            SetDifficultyBtn(_modeSteamBtn, _lobbyPlayMode == LobbyPlayMode.Steam);
+
+            if (_lanControlsRow != null) _lanControlsRow.SetActive(_lobbyPlayMode == LobbyPlayMode.Lan);
+            if (_steamControlsRow != null) _steamControlsRow.SetActive(_lobbyPlayMode == LobbyPlayMode.Steam);
+            if (_netLeaveBtn != null) _netLeaveBtn.gameObject.SetActive(inNetRoom);
+            if (_steamInviteBtn != null) _steamInviteBtn.interactable = (net != null && net.CurrentSteamLobby.HasValue);
+
+            if (_netStatusLbl != null)
+            {
+                if (_lobbyPlayMode == LobbyPlayMode.Solo)
+                {
+                    _netStatusLbl.text = "Modo individual contra bots";
+                    _netStatusLbl.color = TacticalUIHelper.TextMuted;
+                }
+                else if (net != null)
+                {
+                    string msg = !string.IsNullOrEmpty(net.NetworkStatusMessage)
+                        ? net.NetworkStatusMessage
+                        : (_lobbyPlayMode == LobbyPlayMode.Steam ? net.SteamStatusText : "Red Local lista");
+                    _netStatusLbl.text = msg;
+                    _netStatusLbl.color = inNetRoom ? TacticalUIHelper.HudGreen : TacticalUIHelper.GoldAccent;
+                }
+            }
+
+            if (_startMatchBtn != null && _startMatchLbl != null)
+            {
+                bool isClient = net != null && net.IsClientOnly;
+                if (_lobbyMapBtn != null) _lobbyMapBtn.interactable = !isClient;
+                if (_lobbyMinusBtn != null) _lobbyMinusBtn.interactable = !isClient;
+                if (_lobbyPlusBtn != null) _lobbyPlusBtn.interactable = !isClient;
+                if (_diffEasyBtn != null) _diffEasyBtn.interactable = !isClient;
+                if (_diffNormalBtn != null) _diffNormalBtn.interactable = !isClient;
+                if (_diffHardBtn != null) _diffHardBtn.interactable = !isClient;
+
+                _startMatchBtn.interactable = !isClient;
+                _startMatchLbl.text = isClient
+                    ? "ESPERANDO AL HOST..."
+                    : (_lobbyPlayMode == LobbyPlayMode.Solo || inNetRoom ? "INICIAR PARTIDA" : "CREAR Y EMPEZAR");
+            }
+
+            if (_netRoomsBox != null) _netRoomsBox.SetActive(browsingNet);
             if (_lobbyMapInfoLbl != null)
             {
-                bool isMansion = mapSelected.IndexOf("mansion", System.StringComparison.OrdinalIgnoreCase) >= 0;
-                string modeLine = isMansion
-                    ? "Modo: Eliminación por equipos (sin bomba C4)"
-                    : "Zonas de plantado: Zona A y Zona B señalizadas";
-                _lobbyMapInfoLbl.text =
-                    $"Mapa activo: {mapSelected}\n" +
-                    $"Formato: {_playersPerTeam} vs {_playersPerTeam}  •  Dificultad bots: {_selectedDifficulty}\n" +
-                    $"{modeLine}\n" +
-                    $"Dinero inicial: $800  •  Compra: 30s  •  Meta: 12 rondas";
+                _lobbyMapInfoLbl.gameObject.SetActive(!browsingNet);
+                if (!browsingNet)
+                {
+                    bool isMansion = mapSelected.IndexOf("mansion", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                    string modeLine = isMansion
+                        ? "Modo: Eliminación por equipos"
+                        : "Zonas de plantado: Zona A y Zona B señalizadas";
+                    _lobbyMapInfoLbl.text =
+                        $"Mapa activo: {mapSelected}\n" +
+                        $"Formato: {_playersPerTeam} vs {_playersPerTeam}  •  Dificultad bots: {_selectedDifficulty}\n" +
+                        $"{modeLine}\n" +
+                        $"Dinero inicial: $800  •  Compra: 15s  •  Meta: 12 rondas";
+                }
+            }
+
+            if (browsingNet && net != null)
+            {
+                for (int r = 0; r < _netRoomBtns.Length; r++)
+                {
+                    if (_netRoomBtns[r] == null || _netRoomLbls[r] == null) continue;
+                    if (_lobbyPlayMode == LobbyPlayMode.Lan)
+                    {
+                        var list = net.LanDiscovery.DiscoveredServers;
+                        if (r < list.Count)
+                        {
+                            _netRoomBtns[r].gameObject.SetActive(true);
+                            _netRoomBtns[r].interactable = true;
+                            _netRoomLbls[r].text = $"{list[r].HostName}  •  {list[r].MapName}  •  {list[r].PlayerCount}/{list[r].MaxPlayers}  ({list[r].IpAddress})";
+                        }
+                        else if (r == 0 && list.Count == 0)
+                        {
+                            _netRoomBtns[r].gameObject.SetActive(true);
+                            _netRoomBtns[r].interactable = false;
+                            _netRoomLbls[r].text = "Buscando salas LAN... o escribe la IP arriba";
+                        }
+                        else
+                        {
+                            _netRoomBtns[r].gameObject.SetActive(false);
+                        }
+                    }
+                    else
+                    {
+                        var list = net.FoundSteamLobbies;
+                        if (r < list.Count)
+                        {
+                            _netRoomBtns[r].gameObject.SetActive(true);
+                            _netRoomBtns[r].interactable = true;
+                            _netRoomLbls[r].text = $"{list[r].HostName}  •  {list[r].MapName}  •  {list[r].MemberCount}/{list[r].MaxMembers} [Steam]";
+                        }
+                        else if (r == 0 && list.Count == 0)
+                        {
+                            _netRoomBtns[r].gameObject.SetActive(true);
+                            _netRoomBtns[r].interactable = false;
+                            _netRoomLbls[r].text = net.IsSteamInitialized ? "Sin salas Steam activas — Crea una o pulsa Buscar" : "Abre Steam para buscar o crear salas";
+                        }
+                        else
+                        {
+                            _netRoomBtns[r].gameObject.SetActive(false);
+                        }
+                    }
+                }
             }
 
             RefreshLobbyRosterList(_lobbyRowsT, true, isT);
@@ -1469,21 +1984,43 @@ namespace StarterAssets
 
         private void RefreshLobbyRosterList(List<TextMeshProUGUI> rows, bool isTList, bool playerInThisTeam)
         {
+            PlayerTeam teamFilter = isTList ? PlayerTeam.Terrorist : PlayerTeam.CounterTerrorist;
+            var net = KerekeNetworkManager.Instance;
+            bool inNetRoom = net != null && (net.IsHostSession || net.IsClientOnly);
+            var netHumans = new List<NetworkPlayerAvatar>();
+            if (inNetRoom)
+            {
+                for (int k = 0; k < NetworkPlayerAvatar.ActiveAvatars.Count; k++)
+                {
+                    var av = NetworkPlayerAvatar.ActiveAvatars[k];
+                    if (av != null && av.Team == teamFilter) netHumans.Add(av);
+                }
+            }
+
+            int visibleRows = Mathf.Clamp(Mathf.Max(_playersPerTeam, netHumans.Count), 1, rows.Count);
             int botCounter = 1;
             for (int i = 0; i < rows.Count; i++)
             {
                 var lbl = rows[i];
                 if (lbl == null) continue;
                 var bgGo = lbl.transform.parent.gameObject;
-                if (i >= _playersPerTeam)
+                if (i >= visibleRows)
                 {
                     bgGo.SetActive(false);
                     continue;
                 }
                 bgGo.SetActive(true);
-                bool isPlayerRow = (playerInThisTeam && i == 0);
                 var bgImg = bgGo.GetComponent<UnityEngine.UI.Image>();
-                if (isPlayerRow)
+
+                if (inNetRoom && i < netHumans.Count)
+                {
+                    var av = netHumans[i];
+                    string tag = av.IsOwner ? "[TÚ]" : (av.OwnerClientId == 0 ? "[HOST]" : "[JUGADOR]");
+                    lbl.text = $"{tag} {av.DisplayName}  •  {(isTList ? "TERRORISTA" : "SWAT")}";
+                    lbl.color = av.IsOwner ? TacticalUIHelper.GoldAccent : TacticalUIHelper.HudGreen;
+                    if (bgImg != null) bgImg.color = av.IsOwner ? new Color(0.24f, 0.20f, 0.08f, 0.96f) : new Color(0.08f, 0.20f, 0.14f, 0.92f);
+                }
+                else if (!inNetRoom && playerInThisTeam && i == 0)
                 {
                     lbl.text = $"[TÚ] {GetSavedPlayerName()}  •  {(isTList ? "TERRORISTA" : "SWAT")}";
                     lbl.color = TacticalUIHelper.GoldAccent;
@@ -1537,13 +2074,15 @@ namespace StarterAssets
                 if (_playerNameHintLbl != null)
                 {
                     _playerNameHintLbl.text = locked
-                        ? "Bloqueado durante la partida (solo editable en el menú o lobby)"
-                        : "Se muestra en el lobby, marcador, bajas y MVP";
+                        ? "Bloqueado durante la partida"
+                        : "Visible en el lobby, marcador y MVP";
                     _playerNameHintLbl.color = locked ? TacticalUIHelper.HudRed : TacticalUIHelper.TextMuted;
                 }
             }
             if (_sensValLbl != null) _sensValLbl.text = $"{_sensitivity:F2}";
             if (_volValLbl != null) _volValLbl.text = $"{Mathf.RoundToInt(_volume * 100f)}%";
+            if (_shotsVolValLbl != null) _shotsVolValLbl.text = $"{Mathf.RoundToInt(TacticalAudioSettings.ShotsVolume * 100f)}%";
+            if (_stepsVolValLbl != null) _stepsVolValLbl.text = $"{Mathf.RoundToInt(TacticalAudioSettings.StepsVolume * 100f)}%";
             if (_fovValLbl != null) _fovValLbl.text = $"{Mathf.RoundToInt(_fov)}°";
             if (_resValLbl != null && _resolutions.Count > 0)
             {
@@ -1551,8 +2090,33 @@ namespace StarterAssets
                 _resValLbl.text = $"{res.Width} x {res.Height}";
             }
             if (_screenModeBtnLbl != null) _screenModeBtnLbl.text = GetScreenModeLabel();
+            var curPreset = TacticalGraphicsSettings.CurrentPreset;
+            if (_gfxLowBtn != null) SetDifficultyBtn(_gfxLowBtn, curPreset == GraphicsQualityPreset.BajoCanaima);
+            if (_gfxMedBtn != null) SetDifficultyBtn(_gfxMedBtn, curPreset == GraphicsQualityPreset.Medio);
+            if (_gfxHighBtn != null) SetDifficultyBtn(_gfxHighBtn, curPreset == GraphicsQualityPreset.Alto);
+            if (_fpsCapBtnLbl != null) _fpsCapBtnLbl.text = TacticalGraphicsSettings.GetFpsCapLabel(TacticalGraphicsSettings.CurrentFpsCap);
+            if (_gfxHintLbl != null)
+            {
+                if (curPreset == GraphicsQualityPreset.BajoCanaima)
+                {
+                    _gfxHintLbl.text = "Sin sombras dinámicas, SSAO ni HDR para máximo rendimiento.";
+                    _gfxHintLbl.color = TacticalUIHelper.GoldAccent;
+                }
+                else if (curPreset == GraphicsQualityPreset.Medio)
+                {
+                    _gfxHintLbl.text = "Sombras básicas, sin SSAO ni post-procesado pesado.";
+                    _gfxHintLbl.color = TacticalUIHelper.TextMuted;
+                }
+                else
+                {
+                    _gfxHintLbl.text = "Sombras suaves, SSAO, HDR y post-procesado completos.";
+                    _gfxHintLbl.color = TacticalUIHelper.TextMuted;
+                }
+            }
             if (_sensSlider != null && !Mathf.Approximately(_sensSlider.value, _sensitivity)) _sensSlider.SetValueWithoutNotify(_sensitivity);
             if (_volSlider != null && !Mathf.Approximately(_volSlider.value, _volume)) _volSlider.SetValueWithoutNotify(_volume);
+            if (_shotsVolSlider != null && !Mathf.Approximately(_shotsVolSlider.value, TacticalAudioSettings.ShotsVolume)) _shotsVolSlider.SetValueWithoutNotify(TacticalAudioSettings.ShotsVolume);
+            if (_stepsVolSlider != null && !Mathf.Approximately(_stepsVolSlider.value, TacticalAudioSettings.StepsVolume)) _stepsVolSlider.SetValueWithoutNotify(TacticalAudioSettings.StepsVolume);
             if (_fovSlider != null && !Mathf.Approximately(_fovSlider.value, _fov)) _fovSlider.SetValueWithoutNotify(_fov);
 
             if (_chLenValLbl != null) _chLenValLbl.text = $"{TacticalUIHelper.CrosshairLength:F0} px";
@@ -1602,8 +2166,8 @@ namespace StarterAssets
             if (_rebindHintLbl != null)
             {
                 _rebindHintLbl.text = _listeningAction.HasValue
-                    ? "Esperando tecla o botón de ratón nuevo... (Pulsa [Esc] para cancelar)"
-                    : "Haz clic en un botón para reasignar la tecla o botón de ratón (Esc cancela)";
+                    ? "Esperando tecla o botón de ratón nuevo... Pulsa Esc para cancelar"
+                    : "Haz clic en un botón para reasignar la tecla o botón de ratón";
                 _rebindHintLbl.color = _listeningAction.HasValue ? TacticalUIHelper.GoldAccent : TacticalUIHelper.TextMuted;
             }
         }
@@ -1660,12 +2224,18 @@ namespace StarterAssets
                 int effPrice = c.ItemId == 12 && _wm != null ? _wm.GetArmorHelmetBuyCost() : c.Price;
                 bool allowTeam = c.ItemId != 13 || isCT;
                 bool allowReplace = (c.ItemId == 1 || c.ItemId == 2 || c.ItemId == 7 || c.ItemId == 9 || c.ItemId == 10);
-                bool canBuy = allowTeam && money >= effPrice && (!owned || allowReplace);
+                bool boughtNadeLimit = !(mm != null && mm.IsTutorialMode) && _wm != null &&
+                    ((c.ItemId == 4 && _wm.BoughtHEThisRound) ||
+                     (c.ItemId == 5 && _wm.BoughtFlashThisRound) ||
+                     (c.ItemId == 6 && _wm.BoughtSmokeThisRound));
+                bool canBuy = allowTeam && money >= effPrice && !boughtNadeLimit && (!owned || allowReplace);
                 bool canRefund = _wm != null && _wm.HasRefundablePurchase(c.ItemId);
 
                 if (c.PriceLbl != null)
                 {
-                    c.PriceLbl.text = c.ItemId == 13 && !isCT ? "Solo SWAT" : $"${effPrice}";
+                    if (c.ItemId == 13 && !isCT) c.PriceLbl.text = "Solo SWAT";
+                    else if (!owned && boughtNadeLimit) c.PriceLbl.text = "1/ronda";
+                    else c.PriceLbl.text = $"${effPrice}";
                 }
                 UpdateVisualShopCard(c, canBuy, owned, allowReplace, canRefund, armorVal);
             }
@@ -1690,11 +2260,6 @@ namespace StarterAssets
             if (_buyFeedbackLbl != null)
             {
                 _buyFeedbackLbl.text = Time.time < _buyFeedbackUntil ? _buyFeedback : string.Empty;
-            }
-
-            if (_buyStartNowBtn != null)
-            {
-                _buyStartNowBtn.gameObject.SetActive(mm != null && mm.IsBuyFreezeActive);
             }
         }
 

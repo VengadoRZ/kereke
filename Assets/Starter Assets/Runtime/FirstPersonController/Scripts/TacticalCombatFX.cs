@@ -128,11 +128,14 @@ namespace StarterAssets
             var flashObj = new GameObject("MuzzleFlashFX");
             flashObj.transform.SetPositionAndRotation(pos, rot);
 
-            var light = flashObj.AddComponent<Light>();
-            light.type = LightType.Point;
-            light.color = new Color(1f, 0.84f, 0.38f);
-            light.range = 4.2f;
-            light.intensity = 2.4f;
+            if (!TacticalGraphicsSettings.IsLowQuality)
+            {
+                var light = flashObj.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.color = new Color(1f, 0.84f, 0.38f);
+                light.range = 4.2f;
+                light.intensity = 2.4f;
+            }
 
             Material flashMat = GetMuzzleMaterial();
             float roll = Random.Range(0f, 180f);
@@ -206,17 +209,20 @@ namespace StarterAssets
             var col = hole.GetComponent<Collider>();
             if (col != null) Object.Destroy(col);
             hole.GetComponent<Renderer>().sharedMaterial = GetBulletHoleMaterial();
-            Object.Destroy(hole, 9f);
+            bool lowGfx = TacticalGraphicsSettings.IsLowQuality;
+            Object.Destroy(hole, lowGfx ? 4.5f : 9f);
 
             // 2. Chispas / polvo corto
+            int sparkCount = lowGfx ? 2 : 7;
             SpawnBurstParticles("WorldImpactSparks", point + safeNormal * 0.015f, safeNormal,
-                GetSparkMaterial(), new Color(0.95f, 0.78f, 0.45f, 0.9f), 7, 0.032f, 2.2f, 0.24f);
+                GetSparkMaterial(), new Color(0.95f, 0.78f, 0.45f, 0.9f), sparkCount, 0.032f, 2.2f, 0.24f);
         }
 
         public static void SpawnBodyImpact(Vector3 point, Vector3 normal, bool isHeadshot)
         {
             Vector3 safeNormal = normal.sqrMagnitude > 1e-4f ? normal.normalized : Vector3.up;
-            int count = isHeadshot ? 14 : 7;
+            bool lowGfx = TacticalGraphicsSettings.IsLowQuality;
+            int count = lowGfx ? (isHeadshot ? 6 : 3) : (isHeadshot ? 14 : 7);
             float size = isHeadshot ? 0.055f : 0.038f;
             float speed = isHeadshot ? 3.2f : 2.0f;
             SpawnBurstParticles("BodyImpactBlood", point + safeNormal * 0.02f, safeNormal,
@@ -369,7 +375,7 @@ namespace StarterAssets
 
         public static void PlayClip3D(AudioClip clip, Vector3 position, float volume, float minDistance, float maxDistance, float pitch = 1f)
         {
-            if (clip == null) return;
+            if (clip == null || volume <= 0.001f) return;
             var go = new GameObject("Temp3DAudio");
             go.transform.position = position;
             var src = go.AddComponent<AudioSource>();

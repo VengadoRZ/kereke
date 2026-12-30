@@ -34,6 +34,8 @@ namespace StarterAssets
         public string DisplayName => !string.IsNullOrEmpty(_customDisplayName) ? _customDisplayName : gameObject.name;
         private string _customDisplayName;
 
+        public NetworkBotAvatar NetworkAvatar { get; set; }
+
         public void SetBotDisplayName(string botName)
         {
             _customDisplayName = botName;
@@ -111,6 +113,9 @@ namespace StarterAssets
         public bool HasFlashGrenade { get; private set; }
         public bool HasSmokeGrenade { get; private set; }
         public bool CarriesC4 => _carriesC4;
+        public bool IsTutorialDummy { get; private set; }
+        public float TutorialRespawnAt { get; set; }
+        private Vector3 _tutorialHomePos;
         public int ClipAmmo { get; private set; } = 12;
         public int ReserveAmmo { get; private set; } = 48;
 
@@ -129,39 +134,9 @@ namespace StarterAssets
         private GameObject _sniperVisualTemplate;
         private GameObject _pistolVisual;
         private BotPrimaryType _primaryType = BotPrimaryType.None;
-        private Transform _rightArm;
-        private Transform _rightForeArm;
         private Transform _rightHand;
-        private Transform _rightIdx1;
-        private Transform _rightMid1;
-        private Transform _rightPnk1;
-        private Transform _leftArm;
-        private Transform _leftForeArm;
-        private Transform _leftHand;
-        private Transform _leftIdx1;
-        private Transform _leftMid1;
-        private Transform _leftPnk1;
-        private readonly System.Collections.Generic.List<BotFingerBone> _rightFingers = new System.Collections.Generic.List<BotFingerBone>();
-        private readonly System.Collections.Generic.List<BotFingerBone> _leftFingers = new System.Collections.Generic.List<BotFingerBone>();
-
-        private struct BotFingerBone
-        {
-            public Transform bone;
-            public Transform child;
-            public bool isThumb;
-            public bool isIndex;
-            public int segment;
-        }
-        private Transform _hips;
-        private Vector3 _defaultHipsLocalPos;
-        private Transform _spine;
-        private Transform _spine2;
-        private Transform _neck;
-        private Transform _neck1;
+        private readonly TacticalThirdPersonRig _thirdPersonRig = new TacticalThirdPersonRig();
         private Transform _head;
-        private Transform _jaw;
-        private Vector3 _neck1BaseLocalPos;
-        private bool _seatSwatHead;
         private Transform _rifleMuzzle;
         private Transform _akmMuzzle;
         private Transform _shotgunMuzzle;
@@ -333,27 +308,7 @@ namespace StarterAssets
                 }
 
                 Transform headBone = FindBoneContaining(_visualModel.transform, "Head");
-                _hips = FindBoneContaining(_visualModel.transform, "Hips");
-                _defaultHipsLocalPos = _hips != null ? _hips.localPosition : Vector3.zero;
                 _head = headBone;
-                _jaw = FindBoneContaining(_visualModel.transform, "Jaw");
-                _neck = FindBoneContaining(_visualModel.transform, "Neck");
-                _neck1 = FindBoneContaining(_visualModel.transform, "Neck1");
-                _spine = FindBoneContaining(_visualModel.transform, "Spine");
-                _spine2 = FindBoneContaining(_visualModel.transform, "Spine2");
-                _seatSwatHead = false;
-                if (_neck1 != null)
-                {
-                    foreach (var smr in _visualModel.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                    {
-                        if (smr.name.IndexOf("Soldier_head", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            _seatSwatHead = true;
-                            _neck1BaseLocalPos = _neck1.localPosition;
-                            break;
-                        }
-                    }
-                }
                 if (headBone != null)
                 {
                     var headGo = new GameObject("BotHeadHitbox");
@@ -367,22 +322,8 @@ namespace StarterAssets
                     hh.damageMultiplier = 2.5f;
                 }
 
-                _rightArm = FindBoneContaining(_visualModel.transform, "RightArm");
-                _rightForeArm = FindBoneContaining(_visualModel.transform, "RightForeArm");
-                _rightHand = FindBoneContaining(_visualModel.transform, "RightHand");
-                _rightIdx1 = FindBoneContaining(_visualModel.transform, "RightHandIndex1");
-                _rightMid1 = FindBoneContaining(_visualModel.transform, "RightHandMiddle1");
-                _rightPnk1 = FindBoneContaining(_visualModel.transform, "RightHandPinky1");
-
-                _leftArm = FindBoneContaining(_visualModel.transform, "LeftArm");
-                _leftForeArm = FindBoneContaining(_visualModel.transform, "LeftForeArm");
-                _leftHand = FindBoneContaining(_visualModel.transform, "LeftHand");
-                _leftIdx1 = FindBoneContaining(_visualModel.transform, "LeftHandIndex1");
-                _leftMid1 = FindBoneContaining(_visualModel.transform, "LeftHandMiddle1");
-                _leftPnk1 = FindBoneContaining(_visualModel.transform, "LeftHandPinky1");
-
-                CollectBotFingers(_rightHand, _rightFingers);
-                CollectBotFingers(_leftHand, _leftFingers);
+                _thirdPersonRig.BindFromVisual(_visualModel);
+                _rightHand = _thirdPersonRig.RightHandBone ?? FindBoneContaining(_visualModel.transform, "RightHand");
 
                 if (rifleTemplate != null && _rightHand != null)
                 {
@@ -458,6 +399,19 @@ namespace StarterAssets
         public void ApplyFlashBlind(float duration)
         {
             _flashedUntil = Mathf.Max(_flashedUntil, Time.time + Mathf.Max(0.2f, duration));
+        }
+
+        public void SetTutorialDummy(bool dummy, Vector3 homePos)
+        {
+            IsTutorialDummy = dummy;
+            _tutorialHomePos = homePos;
+            TutorialRespawnAt = 0f;
+            if (dummy)
+            {
+                _carriesC4 = false;
+                _isPlantingC4 = false;
+                _isDefusingC4 = false;
+            }
         }
 
         public void AddMoney(int amount)
@@ -810,6 +764,11 @@ namespace StarterAssets
             }
 
             ICombatant enemy = FindVisibleEnemy();
+            if (IsTutorialDummy)
+            {
+                RunTutorialDummyBehavior(enemy);
+                return;
+            }
             var bomb = C4Bomb.Instance;
             bool bombActive = bomb != null && bomb.isPlanted && !bomb.isDefused && !bomb.isExploded;
 
@@ -1086,7 +1045,8 @@ namespace StarterAssets
                 {
                     stepClip = TacticalCombatFX.GetFallbackFootstepClip(_botStepIndex++);
                 }
-                TacticalCombatFX.PlayClip3D(stepClip, transform.position + Vector3.up * 0.1f, 0.34f, 1.5f, 16.5f, Random.Range(0.92f, 1.08f));
+                TacticalCombatFX.PlayClip3D(stepClip, transform.position + Vector3.up * 0.1f, 0.54f * TacticalAudioSettings.StepsVolume, 2.0f, 22.0f, Random.Range(0.92f, 1.08f));
+                _manager?.BroadcastNoise(transform.position, 15.0f, Team, this);
             }
         }
 
@@ -1214,9 +1174,12 @@ namespace StarterAssets
             if (botClip != null && _audioSource != null)
             {
                 float pitch = Random.Range(0.95f, 1.05f);
-                float vol = !HasRifle ? 0.65f : (isSniper ? 0.92f : (isShotgun ? 0.85f : 0.78f));
-                _audioSource.pitch = pitch;
-                _audioSource.PlayOneShot(botClip, vol);
+                float vol = (!HasRifle ? 0.65f : (isSniper ? 0.92f : (isShotgun ? 0.85f : 0.78f))) * TacticalAudioSettings.ShotsVolume;
+                if (vol > 0.001f)
+                {
+                    _audioSource.pitch = pitch;
+                    _audioSource.PlayOneShot(botClip, vol);
+                }
             }
             _manager?.BroadcastNoise(transform.position, isSniper ? 36f : 24f, Team, this);
 
@@ -1281,6 +1244,10 @@ namespace StarterAssets
                 {
                     flashed = true;
                     StartCoroutine(TacticalCombatFX.SpawnMuzzleFlash(tracerStart, Quaternion.LookRotation(dir), 0.065f));
+                    if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession && NetworkMatchState.Instance != null)
+                    {
+                        NetworkMatchState.Instance.BroadcastBotShot(tracerStart, dir, EquippedWeaponLabel);
+                    }
                 }
                 StartCoroutine(TacticalCombatFX.SpawnBulletTracer(tracerStart, endPt, true));
             }
@@ -1658,7 +1625,7 @@ namespace StarterAssets
             _isDefusingC4 = false;
 
             // Soltar en el suelo el arma que llevaba en la mano y, si llevaba la C4, soltar tambien la C4
-            if (_manager != null)
+            if (_manager != null && !IsTutorialDummy)
             {
                 int slot = HasRifle ? 1 : 2;
                 string wName = GetEquippedWeaponDropName();
@@ -1668,6 +1635,26 @@ namespace StarterAssets
                 {
                     _carriesC4 = false;
                     _manager.SpawnDroppedWeapon(4, "C4", 1, 0, transform.position + Vector3.up * 0.85f, -transform.right * 0.35f + transform.forward * 0.3f);
+                }
+                if (HasHEGrenade)
+                {
+                    HasHEGrenade = false;
+                    _manager.SpawnDroppedWeapon(5, "Granada HE", 1, 0, transform.position + Vector3.up * 0.85f, -transform.right * 0.32f + transform.forward * 0.2f);
+                }
+                if (HasFlashGrenade)
+                {
+                    HasFlashGrenade = false;
+                    _manager.SpawnDroppedWeapon(6, "Granada Flash", 1, 0, transform.position + Vector3.up * 0.85f, transform.forward * 0.25f);
+                }
+                if (HasSmokeGrenade)
+                {
+                    HasSmokeGrenade = false;
+                    _manager.SpawnDroppedWeapon(7, "Granada de Humo", 1, 0, transform.position + Vector3.up * 0.85f, transform.right * 0.32f + transform.forward * 0.2f);
+                }
+                if (Team == PlayerTeam.CounterTerrorist && HasDefuseKit)
+                {
+                    HasDefuseKit = false;
+                    _manager.SpawnDroppedWeapon(8, "Kit de Desactivación", 1, 0, transform.position + Vector3.up * 0.85f, -transform.right * 0.35f + transform.forward * 0.25f);
                 }
             }
 
@@ -1699,6 +1686,34 @@ namespace StarterAssets
                     : (attacker != null ? attacker.EquippedWeaponLabel : "C4");
                 _manager.NotifyCombatantDied(this, attacker, killWep, _pendingWasHeadshot);
             }
+            if (IsTutorialDummy)
+            {
+                TutorialRespawnAt = Time.time + 2.2f;
+                _manager?.NotifyTutorialBotKilled();
+            }
+        }
+
+        private void RunTutorialDummyBehavior(ICombatant enemy)
+        {
+            _lastSeenEnemy = enemy;
+            float phase = Mathf.Sin(Time.time * 1.1f + _tutorialHomePos.x * 0.7f);
+            Vector3 strafeTarget = _tutorialHomePos + Vector3.right * (phase * 2.2f);
+            if (_agent != null && _agent.enabled && _agent.isOnNavMesh)
+            {
+                _agent.speed = 2.0f;
+                _agent.isStopped = false;
+                _agent.SetDestination(strafeTarget);
+            }
+            Vector3 lookTarget = (enemy != null && enemy.IsAlive) ? enemy.Transform.position : (_tutorialHomePos - Vector3.forward * 4f);
+            Vector3 lookDir = lookTarget - transform.position;
+            lookDir.y = 0f;
+            if (lookDir.sqrMagnitude > 1e-4f)
+            {
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(lookDir.normalized), Time.deltaTime * 6f);
+            }
+            Vector3 vel = (_agent != null && _agent.enabled) ? _agent.velocity : Vector3.zero;
+            UpdateBotFootsteps(vel);
+            UpdateAnimatorLocomotion(vel);
         }
 
         private void LateUpdate()
@@ -1715,39 +1730,6 @@ namespace StarterAssets
             }
         }
 
-        private static void CollectBotFingers(Transform hand, System.Collections.Generic.List<BotFingerBone> list)
-        {
-            list.Clear();
-            if (hand == null) return;
-            string[] names = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
-            Transform[] children = hand.GetComponentsInChildren<Transform>(true);
-            foreach (var fName in names)
-            {
-                for (int seg = 1; seg <= 3; seg++)
-                {
-                    string suffix = fName + seg;
-                    Transform b = null;
-                    for (int k = 0; k < children.Length; k++)
-                    {
-                        if (children[k].name.EndsWith(suffix, System.StringComparison.OrdinalIgnoreCase))
-                        {
-                            b = children[k];
-                            break;
-                        }
-                    }
-                    if (b == null) continue;
-                    list.Add(new BotFingerBone
-                    {
-                        bone = b,
-                        child = b.childCount > 0 ? b.GetChild(0) : null,
-                        isThumb = fName == "Thumb",
-                        isIndex = fName == "Index",
-                        segment = seg
-                    });
-                }
-            }
-        }
-
         private void PoseWeaponAndArms(GameObject activeGun)
         {
             Vector3 aimDir = (_lastSeenEnemy != null && _lastSeenEnemy.IsAlive)
@@ -1759,235 +1741,12 @@ namespace StarterAssets
             horizFwd.Normalize();
             aimDir = (horizFwd + Vector3.up * aimDir.y).normalized;
 
-            Vector3 aimRight = Vector3.Cross(Vector3.up, horizFwd).normalized;
-            Vector3 aimUp = Vector3.Cross(aimDir, aimRight).normalized;
-
-            Vector3 shoulderCenter = (_rightArm != null && _leftArm != null)
-                ? (_rightArm.position + _leftArm.position) * 0.5f
-                : (transform.position + Vector3.up * 1.42f);
-
-            if (HasRifle)
-            {
-                // M4A1: culata apoyada hacia hombro derecho y mano izquierda sosteniendo el guardamanos
-                Vector3 gunFwd = (aimDir * 0.985f - aimRight * 0.16f).normalized;
-                if (_lastSeenEnemy != null && _lastSeenEnemy.IsAlive) gunFwd = aimDir;
-                Quaternion gunRot = Quaternion.LookRotation(gunFwd, Vector3.up);
-
-                Vector3 rHandPos = shoulderCenter + aimDir * 0.25f + aimRight * 0.11f - Vector3.up * 0.10f;
-                Vector3 rUp = (aimUp * 0.95f + gunFwd * 0.31f).normalized;
-                Vector3 rPalm = -aimRight;
-
-                Vector3 lHandPos = shoulderCenter + aimDir * 0.43f + aimRight * 0.01f - Vector3.up * 0.09f;
-                Vector3 lUp = (gunFwd * 0.92f + aimUp * 0.39f).normalized;
-                Vector3 lPalm = (aimUp * 0.88f + aimRight * 0.48f).normalized;
-
-                SolveBotArmIK(_rightArm, _rightForeArm, _rightHand, _rightIdx1, _rightMid1, _rightPnk1,
-                    rHandPos, rUp, rPalm, false, -aimUp * 0.85f + aimRight * 0.55f - aimDir * 0.20f);
-                SolveBotArmIK(_leftArm, _leftForeArm, _leftHand, _leftIdx1, _leftMid1, _leftPnk1,
-                    lHandPos, lUp, lPalm, true, -aimUp * 0.85f - aimRight * 0.55f - aimDir * 0.20f);
-
-                ApplyBotFingerGrip(_rightHand, _rightIdx1, _rightMid1, _rightPnk1, _rightFingers, false, true);
-                ApplyBotFingerGrip(_leftHand, _leftIdx1, _leftMid1, _leftPnk1, _leftFingers, true, true);
-
-                Vector3 rGrip = (_rightHand != null && _rightMid1 != null)
-                    ? Vector3.Lerp(_rightHand.position, _rightMid1.position, 0.45f)
-                    : rHandPos;
-                activeGun.transform.rotation = gunRot;
-                activeGun.transform.position = rGrip + gunRot * new Vector3(-0.012f, 0.022f, 0.075f);
-            }
-            else
-            {
-                // Pistola Mark 23: postura táctica a dos manos como el jugador, anclada a la palma derecha
-                Vector3 rHandPos = shoulderCenter + aimDir * 0.36f + aimRight * 0.04f - Vector3.up * 0.07f;
-                Vector3 rUp = (aimUp * 0.96f + aimDir * 0.28f).normalized;
-                Vector3 rPalm = -aimRight;
-
-                Vector3 lHandPos = rHandPos + aimDir * 0.020f - aimRight * 0.022f - aimUp * 0.006f;
-                Vector3 lUp = (aimUp * 0.92f + aimDir * 0.39f).normalized;
-                Vector3 lPalm = (aimRight * 0.90f - aimDir * 0.44f).normalized;
-
-                SolveBotArmIK(_rightArm, _rightForeArm, _rightHand, _rightIdx1, _rightMid1, _rightPnk1,
-                    rHandPos, rUp, rPalm, false, -aimUp * 0.85f + aimRight * 0.52f - aimDir * 0.25f);
-                SolveBotArmIK(_leftArm, _leftForeArm, _leftHand, _leftIdx1, _leftMid1, _leftPnk1,
-                    lHandPos, lUp, lPalm, true, -aimUp * 0.85f - aimRight * 0.52f - aimDir * 0.25f);
-
-                ApplyBotFingerGrip(_rightHand, _rightIdx1, _rightMid1, _rightPnk1, _rightFingers, false, false);
-                ApplyBotFingerGrip(_leftHand, _leftIdx1, _leftMid1, _leftPnk1, _leftFingers, true, false);
-
-                Vector3 rGrip = (_rightHand != null && _rightMid1 != null)
-                    ? Vector3.Lerp(_rightHand.position, _rightMid1.position, 0.45f)
-                    : rHandPos;
-                Quaternion gunRot = Quaternion.LookRotation(aimDir, aimUp);
-                activeGun.transform.rotation = gunRot;
-                activeGun.transform.position = rGrip + gunRot * new Vector3(-0.006f, 0.018f, 0.018f);
-            }
-        }
-
-        private static void SolveBotArmIK(
-            Transform upper,
-            Transform lower,
-            Transform hand,
-            Transform idx1,
-            Transform mid1,
-            Transform pnk1,
-            Vector3 targetPos,
-            Vector3 desiredKnuckleUp,
-            Vector3 desiredPalmDir,
-            bool isLeft,
-            Vector3 poleDir)
-        {
-            if (upper == null || lower == null || hand == null) return;
-
-            float abLen = Vector3.Distance(upper.position, lower.position);
-            float bcLen = Vector3.Distance(lower.position, hand.position);
-            if (abLen < 0.05f || bcLen < 0.05f) return;
-
-            Vector3 aPos = upper.position;
-            Vector3 ac = targetPos - aPos;
-            float maxReach = (abLen + bcLen) * 0.985f;
-            float minReach = Mathf.Abs(abLen - bcLen) + 0.02f;
-            float cDist = Mathf.Clamp(ac.magnitude, minReach, maxReach);
-            Vector3 dirAC = ac.sqrMagnitude > 1e-6f ? ac.normalized : poleDir.normalized;
-
-            float cosA = Mathf.Clamp((abLen * abLen + cDist * cDist - bcLen * bcLen) / (2f * abLen * cDist), -1f, 1f);
-            float angleA = Mathf.Acos(cosA);
-
-            Vector3 bendNormal = Vector3.Cross(dirAC, poleDir);
-            if (bendNormal.sqrMagnitude < 1e-6f) bendNormal = Vector3.Cross(dirAC, Vector3.up);
-            bendNormal.Normalize();
-
-            Vector3 perpInPlane = Vector3.Cross(bendNormal, dirAC).normalized;
-            if (Vector3.Dot(perpInPlane, poleDir) < 0f) perpInPlane = -perpInPlane;
-
-            Vector3 newBPos = aPos + (dirAC * Mathf.Cos(angleA) + perpInPlane * Mathf.Sin(angleA)) * abLen;
-
-            Vector3 curUpperDir = (lower.position - upper.position).normalized;
-            Vector3 desiredUpperDir = (newBPos - upper.position).normalized;
-            if (curUpperDir.sqrMagnitude > 1e-6f && desiredUpperDir.sqrMagnitude > 1e-6f)
-            {
-                upper.rotation = Quaternion.FromToRotation(curUpperDir, desiredUpperDir) * upper.rotation;
-            }
-
-            Vector3 curLowerDir = (hand.position - lower.position).normalized;
-            Vector3 desiredLowerDir = (targetPos - lower.position).normalized;
-            if (curLowerDir.sqrMagnitude > 1e-6f && desiredLowerDir.sqrMagnitude > 1e-6f)
-            {
-                lower.rotation = Quaternion.FromToRotation(curLowerDir, desiredLowerDir) * lower.rotation;
-            }
-
-            if (idx1 != null && mid1 != null && pnk1 != null)
-            {
-                Vector3 curFwd = (mid1.position - hand.position).normalized;
-                Vector3 curUp = (idx1.position - pnk1.position).normalized;
-                Vector3 curPalm = isLeft ? -Vector3.Cross(curFwd, curUp) : Vector3.Cross(curFwd, curUp);
-                if (curFwd.sqrMagnitude > 1e-5f && curPalm.sqrMagnitude > 1e-5f)
-                {
-                    Vector3 targetPalmOrtho = desiredPalmDir.normalized;
-                    Vector3 targetUpOrtho = Vector3.ProjectOnPlane(desiredKnuckleUp, targetPalmOrtho);
-                    if (targetUpOrtho.sqrMagnitude < 1e-5f) targetUpOrtho = desiredKnuckleUp;
-                    targetUpOrtho.Normalize();
-                    Vector3 targetFwd = isLeft
-                        ? Vector3.Cross(targetPalmOrtho, targetUpOrtho).normalized
-                        : Vector3.Cross(targetUpOrtho, targetPalmOrtho).normalized;
-
-                    if (targetFwd.sqrMagnitude > 1e-5f)
-                    {
-                        Quaternion curFrame = Quaternion.LookRotation(curFwd, curPalm.normalized);
-                        Quaternion tgtFrame = Quaternion.LookRotation(targetFwd, targetPalmOrtho);
-                        Quaternion desiredHandRot = tgtFrame * Quaternion.Inverse(curFrame) * hand.rotation;
-
-                        if (desiredLowerDir.sqrMagnitude > 1e-6f)
-                        {
-                            Vector3 lowerPerp = Vector3.ProjectOnPlane(lower.up, desiredLowerDir);
-                            Vector3 handUpEst = desiredHandRot * Vector3.up;
-                            Vector3 handPerp = Vector3.ProjectOnPlane(handUpEst, desiredLowerDir);
-                            if (lowerPerp.sqrMagnitude > 1e-5f && handPerp.sqrMagnitude > 1e-5f)
-                            {
-                                float twist = Mathf.Clamp(Vector3.SignedAngle(lowerPerp.normalized, handPerp.normalized, desiredLowerDir) * 0.55f, -45f, 45f);
-                                lower.rotation = Quaternion.AngleAxis(twist, desiredLowerDir) * lower.rotation;
-                            }
-                        }
-                        hand.rotation = desiredHandRot;
-                    }
-                }
-            }
-        }
-
-        private static void ApplyBotFingerGrip(
-            Transform hand,
-            Transform idx1,
-            Transform mid1,
-            Transform pnk1,
-            System.Collections.Generic.List<BotFingerBone> fingers,
-            bool isLeft,
-            bool hasRifle)
-        {
-            if (hand == null || idx1 == null || mid1 == null || pnk1 == null || fingers.Count == 0) return;
-            Vector3 handFwd = (mid1.position - hand.position).normalized;
-            Vector3 knuckleUp = (idx1.position - pnk1.position).normalized;
-            Vector3 palmDir = (isLeft ? -Vector3.Cross(handFwd, knuckleUp) : Vector3.Cross(handFwd, knuckleUp)).normalized;
-
-            Vector3 rotAxis = knuckleUp;
-            if (Vector3.Dot(Quaternion.AngleAxis(45f, rotAxis) * handFwd - handFwd, palmDir) < 0f)
-            {
-                rotAxis = -rotAxis;
-            }
-            Vector3 thumbAxis = (handFwd * 0.55f + rotAxis * 0.83f).normalized;
-
-            for (int i = 0; i < fingers.Count; i++)
-            {
-                var fp = fingers[i];
-                if (fp.bone == null) continue;
-
-                float curlDeg;
-                if (!isLeft)
-                {
-                    if (fp.isThumb) curlDeg = fp.segment == 1 ? 20f : (fp.segment == 2 ? 18f : 12f);
-                    else if (fp.isIndex) curlDeg = fp.segment == 1 ? 26f : (fp.segment == 2 ? 44f : 30f);
-                    else curlDeg = hasRifle
-                        ? (fp.segment == 1 ? 52f : (fp.segment == 2 ? 78f : 56f))
-                        : (fp.segment == 1 ? 58f : (fp.segment == 2 ? 84f : 60f));
-                }
-                else
-                {
-                    if (fp.isThumb) curlDeg = fp.segment == 1 ? 14f : (fp.segment == 2 ? 14f : 10f);
-                    else curlDeg = hasRifle
-                        ? (fp.segment == 1 ? 42f : (fp.segment == 2 ? 62f : 44f))
-                        : (fp.segment == 1 ? 62f : (fp.segment == 2 ? 84f : 60f));
-                }
-
-                if (curlDeg > 0.5f)
-                {
-                    Vector3 axis = fp.isThumb ? thumbAxis : rotAxis;
-                    fp.bone.rotation = Quaternion.AngleAxis(curlDeg, axis) * fp.bone.rotation;
-                }
-            }
+            _thirdPersonRig.ApplyWeaponAndArmIK(transform, activeGun, HasRifle, aimDir);
         }
 
         private void StraightenBotPosture()
         {
-            if (_hips != null)
-            {
-                // Fijar desplazamiento horizontal X/Z de cadera para evitar el bamboleo lateral al caminar
-                Vector3 hPos = _hips.localPosition;
-                hPos.x = _defaultHipsLocalPos.x;
-                hPos.z = _defaultHipsLocalPos.z;
-                _hips.localPosition = hPos;
-            }
-            if (_jaw != null)
-            {
-                _jaw.localRotation = Quaternion.identity;
-            }
-
-            if (_head == null) return;
-
-            if (_seatSwatHead && _neck1 != null)
-            {
-                // Centrar y erguir la cabeza SWAT sobre los hombros sin hundirla ni adelantarla frente al chaleco
-                _neck1.localPosition = _neck1BaseLocalPos + new Vector3(0f, -0.004f, -0.020f);
-            }
-
-            Vector3 desiredLook = (_lastSeenEnemy != null && _lastSeenEnemy.IsAlive)
+            Vector3 desiredLook = (_lastSeenEnemy != null && _lastSeenEnemy.IsAlive && _head != null)
                 ? (_lastSeenEnemy.AimOrigin - _head.position)
                 : transform.forward;
 
@@ -1999,92 +1758,7 @@ namespace StarterAssets
                     -14f, 14f);
             }
 
-            Vector3 refHoriz = transform.forward;
-            refHoriz.y = 0f;
-            if (refHoriz.sqrMagnitude < 1e-4f) refHoriz = Vector3.forward;
-            refHoriz.Normalize();
-            Vector3 pitchRightAxis = Vector3.Cross(Vector3.up, refHoriz).normalized;
-
-            // 1. Enderezar el torso y abrir el pecho superior (corrige la curva hacia delante en SWAT y animaciones de carrera)
-            if (_spine != null && _neck != null)
-            {
-                Vector3 torsoUp = (_neck.position - _spine.position).normalized;
-                float fwdLeanDeg = Mathf.Asin(Mathf.Clamp(Vector3.Dot(torsoUp, refHoriz), -1f, 1f)) * Mathf.Rad2Deg;
-                if (fwdLeanDeg > 3.0f)
-                {
-                    float torsoLift = Mathf.Clamp((fwdLeanDeg - 3.0f) * 0.90f, 0f, 22f);
-                    _spine.rotation = Quaternion.AngleAxis(-torsoLift, pitchRightAxis) * _spine.rotation;
-                }
-            }
-            if (_seatSwatHead && _spine2 != null)
-            {
-                Vector3 s2Horiz = new Vector3(_spine2.forward.x, 0f, _spine2.forward.z);
-                Vector3 s2Axis = s2Horiz.sqrMagnitude > 1e-4f
-                    ? Vector3.Cross(Vector3.up, s2Horiz.normalized).normalized
-                    : pitchRightAxis;
-                // Abrir ligeramente el pecho superior SWAT para quitar el efecto joroba/cuello adelantado
-                _spine2.rotation = Quaternion.AngleAxis(-9f, s2Axis) * _spine2.rotation;
-            }
-
-            // 2. Enderezar al 100% la inclinación hacia delante del cuello (_neck y _neck1) que mete la animación de rifle
-            if (_neck != null)
-            {
-                Vector3 neckFwdHoriz = new Vector3(_neck.forward.x, 0f, _neck.forward.z);
-                Vector3 neckAxis = neckFwdHoriz.sqrMagnitude > 1e-4f
-                    ? Vector3.Cross(Vector3.up, neckFwdHoriz.normalized).normalized
-                    : pitchRightAxis;
-                float neckCurPitch = Mathf.Asin(Mathf.Clamp(_neck.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
-                float targetNeckPitch = _seatSwatHead ? 6f : 0f;
-                float neckLift = targetNeckPitch - neckCurPitch;
-                if (Mathf.Abs(neckLift) > 0.5f)
-                {
-                    _neck.rotation = Quaternion.AngleAxis(-neckLift, neckAxis) * _neck.rotation;
-                }
-            }
-            if (_neck1 != null)
-            {
-                Vector3 n1Horiz = new Vector3(_neck1.forward.x, 0f, _neck1.forward.z);
-                Vector3 n1Axis = n1Horiz.sqrMagnitude > 1e-4f
-                    ? Vector3.Cross(Vector3.up, n1Horiz.normalized).normalized
-                    : pitchRightAxis;
-                float n1CurPitch = Mathf.Asin(Mathf.Clamp(_neck1.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
-                if (Mathf.Abs(n1CurPitch) > 0.5f)
-                {
-                    _neck1.rotation = Quaternion.AngleAxis(n1CurPitch, n1Axis) * _neck1.rotation;
-                }
-            }
-
-            // 3. Repartir suavemente el giro horizontal entre Spine2, Neck y Head
-            Vector3 desiredHoriz = new Vector3(desiredLook.x, 0f, desiredLook.z);
-            if (desiredHoriz.sqrMagnitude > 1e-4f)
-            {
-                Vector3 preHoriz = new Vector3(_head.forward.x, 0f, _head.forward.z);
-                if (preHoriz.sqrMagnitude > 1e-4f)
-                {
-                    float signedYaw = Mathf.Clamp(
-                        Vector3.SignedAngle(preHoriz.normalized, desiredHoriz.normalized, Vector3.up),
-                        -24f, 24f);
-                    if (Mathf.Abs(signedYaw) > 0.5f)
-                    {
-                        if (_spine2 != null)
-                            _spine2.rotation = Quaternion.AngleAxis(signedYaw * 0.45f, Vector3.up) * _spine2.rotation;
-                        if (_neck != null)
-                            _neck.rotation = Quaternion.AngleAxis(signedYaw * 0.30f, Vector3.up) * _neck.rotation;
-                        _head.rotation = Quaternion.AngleAxis(signedYaw * 0.25f, Vector3.up) * _head.rotation;
-                    }
-                }
-            }
-
-            // 4. Ajustar únicamente la cabeza hacia el objetivo vertical sin volver a inclinar el cuello hacia delante
-            Vector3 headHoriz = new Vector3(_head.forward.x, 0f, _head.forward.z);
-            if (headHoriz.sqrMagnitude < 1e-4f) headHoriz = refHoriz;
-            pitchRightAxis = Vector3.Cross(Vector3.up, headHoriz.normalized).normalized;
-            float curHeadPitch = Mathf.Asin(Mathf.Clamp(_head.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
-            float headLift = targetPitchDeg - curHeadPitch;
-            if (Mathf.Abs(headLift) > 0.2f)
-            {
-                _head.rotation = Quaternion.AngleAxis(-headLift, pitchRightAxis) * _head.rotation;
-            }
+            _thirdPersonRig.ApplyPosture(transform, targetPitchDeg, desiredLook);
         }
 
         private bool TryPickupTouchingWeapon()
@@ -2106,8 +1780,47 @@ namespace StarterAssets
                     if (dc.magnitude <= 1.65f)
                     {
                         _carriesC4 = true;
-                        Destroy(p.gameObject);
+                        if (_manager != null) _manager.ConsumeDroppedPickup(p);
+                        else Destroy(p.gameObject);
                         return true;
+                    }
+                    continue;
+                }
+
+                if (p.slotNumber >= 5 && p.slotNumber <= 8)
+                {
+                    Vector3 du = p.transform.position - transform.position;
+                    du.y = 0f;
+                    if (du.magnitude <= 1.65f)
+                    {
+                        if (p.slotNumber == 5 && !HasHEGrenade)
+                        {
+                            HasHEGrenade = true;
+                            if (_manager != null) _manager.ConsumeDroppedPickup(p);
+                            else Destroy(p.gameObject);
+                            return true;
+                        }
+                        if (p.slotNumber == 6 && !HasFlashGrenade)
+                        {
+                            HasFlashGrenade = true;
+                            if (_manager != null) _manager.ConsumeDroppedPickup(p);
+                            else Destroy(p.gameObject);
+                            return true;
+                        }
+                        if (p.slotNumber == 7 && !HasSmokeGrenade)
+                        {
+                            HasSmokeGrenade = true;
+                            if (_manager != null) _manager.ConsumeDroppedPickup(p);
+                            else Destroy(p.gameObject);
+                            return true;
+                        }
+                        if (p.slotNumber == 8 && Team == PlayerTeam.CounterTerrorist && !HasDefuseKit)
+                        {
+                            HasDefuseKit = true;
+                            if (_manager != null) _manager.ConsumeDroppedPickup(p);
+                            else Destroy(p.gameObject);
+                            return true;
+                        }
                     }
                     continue;
                 }
@@ -2143,7 +1856,8 @@ namespace StarterAssets
             _reloadingUntil = 0f;
             _burstShotsRemaining = GetBurstLength();
             RefreshBotWeaponVisuals();
-            Destroy(chosen.gameObject);
+            if (_manager != null) _manager.ConsumeDroppedPickup(chosen);
+            else Destroy(chosen.gameObject);
             return true;
         }
 
@@ -2264,6 +1978,34 @@ namespace StarterAssets
                 }
             }
             return best;
+        }
+
+        public float GetAimPitchDeg()
+        {
+            if (_lastSeenEnemy == null || !_lastSeenEnemy.IsAlive) return 0f;
+            Vector3 origin = _head != null ? _head.position : (transform.position + Vector3.up * 1.48f);
+            Vector3 desiredLook = _lastSeenEnemy.AimOrigin - origin;
+            if (desiredLook.sqrMagnitude <= 1e-4f) return 0f;
+            return Mathf.Clamp(Mathf.Asin(Mathf.Clamp(desiredLook.normalized.y, -1f, 1f)) * Mathf.Rad2Deg, -14f, 14f);
+        }
+
+        public void GetNetworkAnimState(out float moveX, out float moveZ, out float speed, out bool grounded)
+        {
+            Vector3 worldVel = (_agent != null && _agent.enabled) ? _agent.velocity : Vector3.zero;
+            Vector3 localVel = transform.InverseTransformDirection(worldVel);
+            speed = new Vector2(worldVel.x, worldVel.z).magnitude;
+            if (speed < 0.12f)
+            {
+                speed = 0f;
+                moveX = 0f;
+                moveZ = 0f;
+            }
+            else
+            {
+                moveX = Mathf.Clamp(localVel.x / 3.5f, -1f, 1f);
+                moveZ = Mathf.Clamp(localVel.z / 3.5f, -1f, 1f);
+            }
+            grounded = true;
         }
 
         private void UpdateAnimatorLocomotion(Vector3 worldVelocity)

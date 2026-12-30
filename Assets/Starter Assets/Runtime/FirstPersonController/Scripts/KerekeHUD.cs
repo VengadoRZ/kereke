@@ -70,6 +70,7 @@ namespace StarterAssets
         private UnityEngine.UI.Image _slot1Icon, _slot2Icon, _slot3Icon, _slot5Icon;
         private TextMeshProUGUI _slot1Num, _slot1Name, _slot2Num, _slot2Name, _slot3Num, _slot4Num, _slot5Num;
         private readonly UnityEngine.UI.Image[] _nadeSlotIcons = new UnityEngine.UI.Image[3]; // 0=HE, 1=Flash, 2=Smoke
+        private readonly TextMeshProUGUI[] _nadeSlotCountLbls = new TextMeshProUGUI[3];
 
         // Center Crosshair & Hitmarker
         private GameObject _crosshairObj, _hitmarkerObj;
@@ -97,6 +98,11 @@ namespace StarterAssets
         // Spectator Banner
         private GameObject _spectatorBannerObj;
         private TextMeshProUGUI _spectatorTitleLbl, _spectatorSubLbl;
+
+        // Tutorial Guide Panel
+        private GameObject _tutorialPanelObj;
+        private readonly List<(UnityEngine.UI.Image BoxBg, UnityEngine.UI.Image BoxBorder, UnityEngine.UI.Image CheckIcon, TextMeshProUGUI Label)> _tutorialRows =
+            new List<(UnityEngine.UI.Image, UnityEngine.UI.Image, UnityEngine.UI.Image, TextMeshProUGUI)>();
 
         // Tab Scoreboard (12v12)
         private GameObject _scoreboardOverlayObj;
@@ -341,6 +347,14 @@ namespace StarterAssets
                 ni.rectTransform.anchoredPosition = new Vector2(-14f - i * 36f, 0f);
                 ni.rectTransform.sizeDelta = new Vector2(30f, 30f);
                 _nadeSlotIcons[i] = ni;
+
+                var cntLbl = TacticalUIHelper.CreateLabel(ni.transform, "Count", "x2", 11f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.BottomRight, true, true);
+                cntLbl.rectTransform.anchorMin = Vector2.zero;
+                cntLbl.rectTransform.anchorMax = Vector2.one;
+                cntLbl.rectTransform.offsetMin = Vector2.zero;
+                cntLbl.rectTransform.offsetMax = new Vector2(2f, -1f);
+                cntLbl.gameObject.SetActive(false);
+                _nadeSlotCountLbls[i] = cntLbl;
             }
 
             // Slot 5: C4 Bomb
@@ -545,14 +559,14 @@ namespace StarterAssets
             _sbHeaderLbl.rectTransform.offsetMin = Vector2.zero;
             _sbHeaderLbl.rectTransform.offsetMax = Vector2.zero;
 
-            _sbScoreCTLbl = TacticalUIHelper.CreateLabel(header.transform, "SBCT", "0  POLICÍAS (CT)", 24f, TacticalUIHelper.TeamCTColor, TextAlignmentOptions.Right, true, false);
+            _sbScoreCTLbl = TacticalUIHelper.CreateLabel(header.transform, "SBCT", "0  POLICÍAS SWAT", 24f, TacticalUIHelper.TeamCTColor, TextAlignmentOptions.Right, true, false);
             _sbScoreCTLbl.rectTransform.anchorMin = new Vector2(0.65f, 0f);
             _sbScoreCTLbl.rectTransform.anchorMax = new Vector2(1f, 1f);
             _sbScoreCTLbl.rectTransform.offsetMin = Vector2.zero;
             _sbScoreCTLbl.rectTransform.offsetMax = new Vector2(-22f, 0f);
 
             BuildScoreboardColumnHeader(sbCard.transform, 24f, "TERRORISTAS", TacticalUIHelper.TeamTColor);
-            BuildScoreboardColumnHeader(sbCard.transform, 644f, "POLICÍAS (SWAT)", TacticalUIHelper.TeamCTColor);
+            BuildScoreboardColumnHeader(sbCard.transform, 644f, "POLICÍAS SWAT", TacticalUIHelper.TeamCTColor);
 
             for (int i = 0; i < 12; i++)
             {
@@ -561,6 +575,129 @@ namespace StarterAssets
             }
 
             _scoreboardOverlayObj.SetActive(false);
+            BuildTutorialGuidePanel();
+        }
+
+        private void BuildTutorialGuidePanel()
+        {
+            _tutorialRows.Clear();
+            var panel = TacticalUIHelper.CreatePanelCard(
+                _canvas.transform,
+                "TutorialGuidePanel",
+                new Vector2(364f, 396f),
+                new Color(0.055f, 0.072f, 0.100f, 0.88f),
+                new Color(0.92f, 0.72f, 0.24f, 0.72f),
+                false);
+            panel.rectTransform.anchorMin = new Vector2(0f, 1f);
+            panel.rectTransform.anchorMax = new Vector2(0f, 1f);
+            panel.rectTransform.pivot = new Vector2(0f, 1f);
+            panel.rectTransform.anchoredPosition = new Vector2(20f, -190f);
+            _tutorialPanelObj = panel.gameObject;
+
+            var hdrBg = TacticalUIHelper.CreateImageRect(panel.transform, "TutHdrBg", TacticalUIHelper.PanelHeaderBg, TacticalUIHelper.GetRoundedSprite(), false, true);
+            hdrBg.rectTransform.anchorMin = new Vector2(0f, 1f);
+            hdrBg.rectTransform.anchorMax = new Vector2(1f, 1f);
+            hdrBg.rectTransform.pivot = new Vector2(0.5f, 1f);
+            hdrBg.rectTransform.anchoredPosition = new Vector2(0f, -2f);
+            hdrBg.rectTransform.sizeDelta = new Vector2(-4f, 34f);
+
+            var hdr = TacticalUIHelper.CreateLabel(hdrBg.transform, "TutHdr", "TUTORIAL DE COMBATE", 15f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Left, true, false);
+            hdr.rectTransform.anchorMin = Vector2.zero;
+            hdr.rectTransform.anchorMax = Vector2.one;
+            hdr.rectTransform.offsetMin = new Vector2(14f, 0f);
+            hdr.rectTransform.offsetMax = new Vector2(-12f, 0f);
+            hdr.alignment = TextAlignmentOptions.MidlineLeft;
+
+            var controls = TacticalUIHelper.CreateLabel(panel.transform, "TutControls",
+                "<b>Controles básicos:</b>\n" +
+                "• <b>WASD</b>: Moverse  |  <b>Espacio</b>: Saltar\n" +
+                "• <b>Ctrl</b>: Agacharse  |  <b>Shift</b>: Sigilo\n" +
+                "• <b>Click Izq.</b>: Disparar  |  <b>Click Der.</b>: Mira\n" +
+                "• <b>R</b>: Recargar  |  <b>1</b> Principal  <b>2</b> Pistola  <b>3</b> Cuchillo\n" +
+                "• <b>4</b>: Granadas (pulsa otra vez para Humo)\n" +
+                "• <b>B</b>: Tienda libre (AK-47, M4, Escopeta, Franco)\n" +
+                "• <b>Esc</b>: Pausa / Volver al menú",
+                12.5f, new Color(0.88f, 0.92f, 0.96f, 0.96f), TextAlignmentOptions.TopLeft, false, false);
+            controls.richText = true;
+            controls.rectTransform.anchorMin = new Vector2(0f, 1f);
+            controls.rectTransform.anchorMax = new Vector2(1f, 1f);
+            controls.rectTransform.pivot = new Vector2(0.5f, 1f);
+            controls.rectTransform.anchoredPosition = new Vector2(0f, -44f);
+            controls.rectTransform.sizeDelta = new Vector2(-26f, 160f);
+
+            var sep = TacticalUIHelper.CreateImageRect(panel.transform, "TutSep", new Color(1f, 1f, 1f, 0.12f), null, false, false);
+            sep.rectTransform.anchorMin = new Vector2(0f, 1f);
+            sep.rectTransform.anchorMax = new Vector2(1f, 1f);
+            sep.rectTransform.pivot = new Vector2(0.5f, 1f);
+            sep.rectTransform.anchoredPosition = new Vector2(0f, -206f);
+            sep.rectTransform.sizeDelta = new Vector2(-26f, 1f);
+
+            var tasksHdr = TacticalUIHelper.CreateLabel(panel.transform, "TutTasksHdr", "Pruebas prácticas:", 13.5f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.MidlineLeft, true, false);
+            tasksHdr.rectTransform.anchorMin = new Vector2(0f, 1f);
+            tasksHdr.rectTransform.anchorMax = new Vector2(1f, 1f);
+            tasksHdr.rectTransform.pivot = new Vector2(0.5f, 1f);
+            tasksHdr.rectTransform.anchoredPosition = new Vector2(0f, -212f);
+            tasksHdr.rectTransform.sizeDelta = new Vector2(-26f, 22f);
+
+            string[] taskLabels =
+            {
+                "Muévete (WASD)",
+                "Dispara tu arma (Click Izq.)",
+                "Cambia de arma (1 / 2 / 3 / 4)",
+                "Lanza una granada de humo (4 + Click)",
+                "Abre la tienda [B] y prueba armas",
+                "Elimina un bot de práctica"
+            };
+
+            Sprite checkSprite = TacticalUIHelper.GetCheckmarkSprite();
+            for (int i = 0; i < taskLabels.Length; i++)
+            {
+                var rowRt = TacticalUIHelper.CreateRect(
+                    panel.transform, $"TutTaskRow_{i}",
+                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
+                    new Vector2(0f, -236f - i * 25f), new Vector2(-26f, 22f));
+
+                var boxBg = TacticalUIHelper.CreateImageRect(
+                    rowRt, "CheckBox",
+                    new Color(0.09f, 0.12f, 0.17f, 0.96f),
+                    TacticalUIHelper.GetRoundedSprite(), false, true);
+                boxBg.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+                boxBg.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+                boxBg.rectTransform.pivot = new Vector2(0f, 0.5f);
+                boxBg.rectTransform.anchoredPosition = new Vector2(0f, 0f);
+                boxBg.rectTransform.sizeDelta = new Vector2(18f, 18f);
+
+                var boxBorder = TacticalUIHelper.CreateImageRect(
+                    boxBg.transform, "CheckBorder",
+                    new Color(0.42f, 0.49f, 0.58f, 0.75f),
+                    TacticalUIHelper.GetBorderFrameSprite(), false, true);
+                Stretch(boxBorder.rectTransform);
+
+                var checkIcon = TacticalUIHelper.CreateImageRect(
+                    boxBg.transform, "CheckMark",
+                    new Color(0.55f, 1.00f, 0.58f, 1f),
+                    checkSprite, false, false);
+                checkIcon.preserveAspect = true;
+                checkIcon.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+                checkIcon.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+                checkIcon.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+                checkIcon.rectTransform.anchoredPosition = Vector2.zero;
+                checkIcon.rectTransform.sizeDelta = new Vector2(12f, 12f);
+                checkIcon.enabled = false;
+
+                var lbl = TacticalUIHelper.CreateLabel(
+                    rowRt, "TaskLbl", taskLabels[i], 13f,
+                    new Color(0.86f, 0.90f, 0.94f, 0.95f),
+                    TextAlignmentOptions.MidlineLeft, false, false);
+                lbl.rectTransform.anchorMin = new Vector2(0f, 0f);
+                lbl.rectTransform.anchorMax = new Vector2(1f, 1f);
+                lbl.rectTransform.offsetMin = new Vector2(26f, 0f);
+                lbl.rectTransform.offsetMax = Vector2.zero;
+
+                _tutorialRows.Add((boxBg, boxBorder, checkIcon, lbl));
+            }
+
+            _tutorialPanelObj.SetActive(false);
         }
 
         private static void BuildScoreboardColumnHeader(Transform parent, float x, string teamTitle, Color teamCol)
@@ -648,6 +785,7 @@ namespace StarterAssets
             UpdateAmmo();
             UpdateRadar(mm);
             UpdateDamageFlash();
+            UpdateTutorialGuide(mm, inBuyMenu);
 
             if (!inBuyMenu)
             {
@@ -701,8 +839,8 @@ namespace StarterAssets
                 if (_scoreCTLbl != null) _scoreCTLbl.text = $"{mm.CTScore}";
                 if (_aliveSummaryLbl != null)
                 {
-                    _aliveSummaryLbl.text = $"{mm.AliveTerrorists} vs {mm.AliveCTs}";
-                    _aliveSummaryLbl.color = mm.IsOvertime ? TacticalUIHelper.GoldAccent : new Color(0.88f, 0.91f, 0.95f, 0.92f);
+                    _aliveSummaryLbl.text = mm.IsTutorialMode ? $"BOTS: {mm.AliveTerrorists}" : $"{mm.AliveTerrorists} vs {mm.AliveCTs}";
+                    _aliveSummaryLbl.color = (mm.IsOvertime || mm.IsTutorialMode) ? TacticalUIHelper.GoldAccent : new Color(0.88f, 0.91f, 0.95f, 0.92f);
                 }
 
                 // Update CS2 top player pips flanking left (T) and right (CT) of the center score box
@@ -741,7 +879,7 @@ namespace StarterAssets
                     _buyFreezeTitleLbl.text = $"FASE DE COMPRA  |  {m}:{s:D2}";
                     if (_buyFreezeSubLbl != null)
                     {
-                        _buyFreezeSubLbl.text = $"Pulsa [{KerekeInput.GetLabel(GameAction.BuyMenu)}] Tienda  •  [{KerekeInput.GetLabel(GameAction.Drop)}] Tirar arma  •  [Enter] Iniciar ronda ya";
+                        _buyFreezeSubLbl.text = $"Pulsa [{KerekeInput.GetLabel(GameAction.BuyMenu)}] Tienda  •  [{KerekeInput.GetLabel(GameAction.Drop)}] Tirar arma";
                     }
                 }
             }
@@ -826,7 +964,9 @@ namespace StarterAssets
                 _buyHintObj.SetActive(showHint);
                 if (showHint && _buyHintLbl != null)
                 {
-                    _buyHintLbl.text = $"[{KerekeInput.GetLabel(GameAction.BuyMenu)}] Tienda ({Mathf.CeilToInt(mm.BuyWindowRemaining)}s)  •  [{KerekeInput.GetLabel(GameAction.Drop)}] Tirar";
+                    _buyHintLbl.text = (mm != null && mm.IsTutorialMode)
+                        ? $"[{KerekeInput.GetLabel(GameAction.BuyMenu)}] Tienda libre  •  [Esc] Salir"
+                        : $"[{KerekeInput.GetLabel(GameAction.BuyMenu)}] Tienda ({Mathf.CeilToInt(mm.BuyWindowRemaining)}s)  •  [{KerekeInput.GetLabel(GameAction.Drop)}] Tirar";
                 }
             }
 
@@ -880,12 +1020,17 @@ namespace StarterAssets
 
             if (_timerCaptionLbl != null)
             {
-                _timerCaptionLbl.text = isBuyFreeze ? "COMPRA" : string.Empty;
+                _timerCaptionLbl.text = (mm != null && mm.IsTutorialMode) ? "TUTORIAL" : (isBuyFreeze ? "COMPRA" : string.Empty);
                 _timerCaptionLbl.color = TacticalUIHelper.GoldAccent;
             }
             if (_timerLbl != null)
             {
-                if (bombPlanted)
+                if (mm != null && mm.IsTutorialMode)
+                {
+                    _timerLbl.text = "PRÁCT.";
+                    _timerLbl.color = TacticalUIHelper.GoldAccent;
+                }
+                else if (bombPlanted)
                 {
                     float pulse = 0.55f + 0.45f * Mathf.Sin(Time.time * 8f);
                     _timerLbl.text = "C4";
@@ -898,6 +1043,41 @@ namespace StarterAssets
                         ? TacticalUIHelper.GoldAccent
                         : (totalSec <= 10 ? TacticalUIHelper.HudRed : TacticalUIHelper.TextPrimary);
                 }
+            }
+        }
+
+        private void UpdateTutorialGuide(MatchRoundManager mm, bool inBuyMenu)
+        {
+            if (_tutorialPanelObj == null) return;
+            bool show = mm != null && mm.IsTutorialMode && !inBuyMenu && !WeaponManager.IsGameMenuBlockingInput;
+            _tutorialPanelObj.SetActive(show);
+            if (!show || _tutorialRows.Count < 6) return;
+
+            bool[] states =
+            {
+                mm.TutorialMoved,
+                mm.TutorialShot,
+                mm.TutorialSwitchedWeapon,
+                mm.TutorialThrewSmoke,
+                mm.TutorialOpenedShop,
+                mm.TutorialKilledBot
+            };
+
+            Color bgDone = new Color(0.11f, 0.30f, 0.16f, 0.96f);
+            Color bgTodo = new Color(0.09f, 0.12f, 0.17f, 0.96f);
+            Color borderDone = new Color(0.36f, 0.86f, 0.38f, 0.95f);
+            Color borderTodo = new Color(0.42f, 0.49f, 0.58f, 0.65f);
+            Color textDone = new Color(0.62f, 0.96f, 0.64f, 1f);
+            Color textTodo = new Color(0.86f, 0.90f, 0.94f, 0.95f);
+
+            for (int i = 0; i < 6; i++)
+            {
+                bool done = states[i];
+                var r = _tutorialRows[i];
+                r.BoxBg.color = done ? bgDone : bgTodo;
+                r.BoxBorder.color = done ? borderDone : borderTodo;
+                r.CheckIcon.enabled = done;
+                r.Label.color = done ? textDone : textTodo;
             }
         }
 
@@ -1082,7 +1262,7 @@ namespace StarterAssets
                 Vector3.Distance(_wm.transform.position, C4Bomb.Instance.transform.position) < 2.8f)
             {
                 _promptObj.SetActive(true);
-                string defInfo = _wm.hasDefuseKit ? " (Con Kit: 4s)" : " (Sin Kit: 8s)";
+                string defInfo = _wm.hasDefuseKit ? " • Con Kit" : string.Empty;
                 _promptLbl.text = $"Mantén [{KerekeInput.GetLabel(GameAction.Use)}] para desactivar la C4{defInfo}";
                 _promptLbl.color = TacticalUIHelper.TeamCTColor;
                 return;
@@ -1096,6 +1276,17 @@ namespace StarterAssets
                 if (p.slotNumber == 4)
                 {
                     _promptLbl.text = $"[{useKey}] Recoger C4";
+                }
+                else if (p.slotNumber >= 5 && p.slotNumber <= 7)
+                {
+                    int curCount = _wm.GetGrenadeCount(p.slotNumber);
+                    _promptLbl.text = curCount > 0
+                        ? $"[{useKey}] Recoger {p.weaponName} (tendrás x{curCount + 1})"
+                        : $"[{useKey}] Recoger {p.weaponName}";
+                }
+                else if (p.slotNumber == 8)
+                {
+                    _promptLbl.text = $"[{useKey}] Recoger {p.weaponName}";
                 }
                 else
                 {
@@ -1187,11 +1378,18 @@ namespace StarterAssets
                     img.gameObject.SetActive(true);
                     img.rectTransform.anchoredPosition = new Vector2(-14f - nadeIdx * 36f, 0f);
                     img.color = (curSlot == nadeSlots[i]) ? activeCol : dimCol;
+                    if (_nadeSlotCountLbls[i] != null)
+                    {
+                        bool showMult = nw.currentClipAmmo > 1;
+                        _nadeSlotCountLbls[i].gameObject.SetActive(showMult);
+                        if (showMult) _nadeSlotCountLbls[i].text = $"x{nw.currentClipAmmo}";
+                    }
                     nadeIdx++;
                 }
                 else
                 {
                     img.gameObject.SetActive(false);
+                    if (_nadeSlotCountLbls[i] != null) _nadeSlotCountLbls[i].gameObject.SetActive(false);
                 }
             }
             if (_slot4Obj != null)
@@ -1414,10 +1612,10 @@ namespace StarterAssets
             if (_sbScoreTLbl != null) _sbScoreTLbl.text = $"TERRORISTAS   {mm.TerroristScore}";
             if (_sbHeaderLbl != null)
             {
-                string goal = mm.IsOvertime ? $"TIEMPO EXTRA (A {mm.CurrentTargetWins})" : $"A {mm.CurrentTargetWins} VICTORIAS";
+                string goal = mm.IsOvertime ? $"TIEMPO EXTRA A {mm.CurrentTargetWins}" : $"A {mm.CurrentTargetWins} VICTORIAS";
                 _sbHeaderLbl.text = $"RONDA {mm.RoundNumber}  •  {goal}";
             }
-            if (_sbScoreCTLbl != null) _sbScoreCTLbl.text = $"{mm.CTScore}   POLICÍAS (CT)";
+            if (_sbScoreCTLbl != null) _sbScoreCTLbl.text = $"{mm.CTScore}   POLICÍAS SWAT";
 
             var tList = new List<ICombatant>();
             var ctList = new List<ICombatant>();

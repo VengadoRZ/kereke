@@ -83,6 +83,7 @@ namespace StarterAssets
 		private float _verticalVelocity;
 		private float _terminalVelocity = 53.0f;
 		private bool _isCrouched;
+		public bool IsCrouched => _isCrouched;
 
 		// timeout deltatime
 		private float _jumpTimeoutDelta;
@@ -120,6 +121,10 @@ namespace StarterAssets
 		private AudioSource _fxAudioSource;
 		private float _footstepDist;
 		private int _stepClipIndex;
+		private bool _isOnLadder;
+		private float _ladderDetachCooldown;
+		private float _ladderClimbDist;
+		private readonly Collider[] _stairHeadroomHits = new Collider[12];
 		private bool _wasGrounded = true;
 		private float _airborneElapsed;
 
@@ -173,6 +178,12 @@ namespace StarterAssets
 		private void Start()
 		{
 			_controller = GetComponent<CharacterController>();
+			if (_controller != null)
+			{
+				if (_controller.radius < 0.42f) _controller.radius = 0.42f;
+				_controller.slopeLimit = Mathf.Max(_controller.slopeLimit, 58f);
+				_controller.stepOffset = Mathf.Clamp(Mathf.Max(_controller.stepOffset, 0.56f), 0.1f, _controller.height * 0.45f);
+			}
 			_input = GetComponent<StarterAssetsInputs>();
 			_weaponManager = GetComponent<WeaponManager>();
 			_fxAudioSource = gameObject.AddComponent<AudioSource>();
@@ -322,6 +333,18 @@ namespace StarterAssets
 		{
 			if (WeaponManager.IsGameMenuBlockingInput)
 			{
+				if (_input != null)
+				{
+					_input.move = Vector2.zero;
+					_input.jump = false;
+					_input.sprint = false;
+				}
+				if (_hasAnimator && _animator != null)
+				{
+					_animator.SetFloat(_animIDSpeed, 0f, 0.1f, Time.deltaTime);
+					_animator.SetFloat(_animIDMoveX, 0f, 0.1f, Time.deltaTime);
+					_animator.SetFloat(_animIDMoveZ, 0f, 0.1f, Time.deltaTime);
+				}
 				return;
 			}
 			if (_isDead || (_weaponManager != null && _weaponManager.IsDead))
@@ -336,6 +359,10 @@ namespace StarterAssets
 				_input.jump = false;
 			}
 			HandleCrouch();
+			if (TryHandleLadderClimb(buyFrozen))
+			{
+				return;
+			}
 			GroundedCheck();
 			TrackLandingAudio();
 			JumpAndGravity();
@@ -362,6 +389,9 @@ namespace StarterAssets
 		public void OnPlayerDied()
 		{
 			_isDead = true;
+			_isOnLadder = false;
+			_ladderDetachCooldown = 0f;
+			_ladderClimbDist = 0f;
 			IsSpectating = false;
 			SpectatingTarget = null;
 			_deathElapsed = 0f;
@@ -667,6 +697,7 @@ namespace StarterAssets
 			float targetCenterY = targetHeight * 0.465f; // keep feet at ground level
 			_controller.height = Mathf.Lerp(_controller.height, targetHeight, Time.deltaTime * 12f);
 			_controller.center = new Vector3(0f, Mathf.Lerp(_controller.center.y, targetCenterY, Time.deltaTime * 12f), 0f);
+			_controller.stepOffset = Mathf.Clamp(0.56f, 0.1f, _controller.height * 0.45f);
 
 			// Adjust camera height and forward offset smoothly to keep eyes naturally aligned with body
 			// y despejar los brazos cuando el jugador apunta hacia arriba
@@ -741,10 +772,10 @@ namespace StarterAssets
 			{
 				if (!_wasGrounded && _airborneElapsed > 0.14f)
 				{
-					PlayLocalStepClip(LandingAudioClip != null ? LandingAudioClip : TacticalCombatFX.GetFallbackLandClip(), 0.52f, Random.Range(0.95f, 1.05f));
+					PlayLocalStepClip(LandingAudioClip != null ? LandingAudioClip : TacticalCombatFX.GetFallbackLandClip(), 0.52f * TacticalAudioSettings.StepsVolume, Random.Range(0.95f, 1.05f));
 					if (_weaponManager != null)
 					{
-						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 13.5f, _weaponManager.playerTeam, _weaponManager);
+						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 14.5f, _weaponManager.playerTeam, _weaponManager);
 					}
 				}
 				_airborneElapsed = 0f;
@@ -754,7 +785,7 @@ namespace StarterAssets
 
 		private void PlayLocalStepClip(AudioClip clip, float volume, float pitch)
 		{
-			if (clip == null || _fxAudioSource == null) return;
+			if (clip == null || _fxAudioSource == null || volume <= 0.001f) return;
 			_fxAudioSource.pitch = pitch;
 			_fxAudioSource.PlayOneShot(clip, volume);
 		}
@@ -824,7 +855,13 @@ namespace StarterAssets
 			}
 
 			// move the player
-			_controller.Move(inputDirection.normalized * (_speed * Time.deltaTime) + new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+			Vector3 preMovePos = transform.position;
+			Vector3 horizStep = inputDirection.normalized * (_speed * Time.deltaTime);
+			_controller.Move(horizStep + new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+			if (Grounded && hasMoveInput && !_isOnLadder)
+			{
+				TryStepUpStairs(inputDirection, horizStep.magnitude, preMovePos);
+			}
 
 			// Pasos tácticos solo al correr en pie y sin sigilo (Shift)
 			if (Grounded && !_isCrouched && !shiftHeld && hasMoveInput && currentHorizontalSpeed > 3.1f)
@@ -833,10 +870,10 @@ namespace StarterAssets
 				if (_footstepDist >= 2.0f)
 				{
 					_footstepDist = 0f;
-					PlayLocalStepClip(PickFootstepClip(), 0.42f, Random.Range(0.93f, 1.07f));
+					PlayLocalStepClip(PickFootstepClip(), 0.42f * TacticalAudioSettings.StepsVolume, Random.Range(0.93f, 1.07f));
 					if (_weaponManager != null)
 					{
-						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 15.0f, _weaponManager.playerTeam, _weaponManager);
+						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 16.5f, _weaponManager.playerTeam, _weaponManager);
 					}
 				}
 			}
@@ -856,6 +893,155 @@ namespace StarterAssets
 			}
 		}
 
+		private bool TryHandleLadderClimb(bool buyFrozen)
+		{
+			if (_controller == null || buyFrozen || (_weaponManager != null && _weaponManager.IsPlanting))
+			{
+				_isOnLadder = false;
+				return false;
+			}
+			if (Time.time < _ladderDetachCooldown)
+			{
+				_isOnLadder = false;
+				return false;
+			}
+
+			TacticalLadder ladder = TacticalLadder.FindOverlapping(transform.position, _controller.radius + 0.08f, _controller.height);
+			if (ladder == null)
+			{
+				_isOnLadder = false;
+				return false;
+			}
+
+			Vector2 rawMove = KerekeInput.GetMoveVector();
+			if (!_isOnLadder)
+			{
+				// Enganchar al caminar hacia la escalera o al estar en el aire tocándola
+				if (rawMove.y <= 0.15f && Grounded) return false;
+				_isOnLadder = true;
+				_verticalVelocity = 0f;
+			}
+
+			if (KerekeInput.WasPressedThisFrame(GameAction.Jump))
+			{
+				_isOnLadder = false;
+				_ladderDetachCooldown = Time.time + 0.30f;
+				_verticalVelocity = 4.5f;
+				_controller.Move(-transform.forward * 0.18f + Vector3.up * 0.06f);
+				return false;
+			}
+
+			float climbDir = rawMove.y;
+			if (climbDir > 0.1f && _cinemachineTargetPitch > 30f)
+			{
+				climbDir = -1f;
+			}
+
+			float climbSpeed = (_isCrouched || KerekeInput.IsHeld(GameAction.Stealth)) ? 2.4f : 4.4f;
+			Vector3 climbDelta = Vector3.up * (climbDir * climbSpeed * Time.deltaTime);
+			Vector3 strafeDelta = transform.right * (rawMove.x * 2.4f * Time.deltaTime);
+
+			Bounds lb = ladder.WorldBounds;
+			Vector3 pullXZ = new Vector3(lb.center.x - transform.position.x, 0f, lb.center.z - transform.position.z);
+			if (pullXZ.sqrMagnitude > 0.36f) pullXZ = pullXZ.normalized * 0.6f;
+
+			Vector3 topAssist = Vector3.zero;
+			if (climbDir > 0.1f && transform.position.y >= lb.max.y - 0.35f)
+			{
+				topAssist = transform.forward * (3.8f * Time.deltaTime) + Vector3.up * (1.8f * Time.deltaTime);
+			}
+
+			_controller.Move(climbDelta + strafeDelta + pullXZ * (Time.deltaTime * 2.5f) + topAssist);
+
+			Grounded = true;
+			_verticalVelocity = 0f;
+			_fallTimeoutDelta = FallTimeout;
+			_wasGrounded = true;
+			_airborneElapsed = 0f;
+
+			float stepTravel = Mathf.Abs(climbDelta.y) + strafeDelta.magnitude;
+			if (stepTravel > 0.001f && !KerekeInput.IsHeld(GameAction.Stealth) && !_isCrouched)
+			{
+				_ladderClimbDist += stepTravel;
+				if (_ladderClimbDist >= 0.95f)
+				{
+					_ladderClimbDist = 0f;
+					PlayLocalStepClip(PickFootstepClip(), 0.38f * TacticalAudioSettings.StepsVolume, Random.Range(0.95f, 1.08f));
+				}
+			}
+
+			if (climbDir > 0.1f && transform.position.y > lb.max.y + 0.05f)
+			{
+				_isOnLadder = false;
+				_ladderDetachCooldown = Time.time + 0.22f;
+			}
+			else if (climbDir < -0.1f && _controller.isGrounded && transform.position.y <= lb.min.y + 0.28f)
+			{
+				_isOnLadder = false;
+			}
+
+			if (_hasAnimator && AnimateCharacter)
+			{
+				_animator.SetFloat(_animIDMoveX, rawMove.x, 0.1f, Time.deltaTime);
+				_animator.SetFloat(_animIDMoveZ, climbDir, 0.1f, Time.deltaTime);
+				_animator.SetFloat(_animIDSpeed, Mathf.Abs(climbDir) * climbSpeed, 0.1f, Time.deltaTime);
+				_animator.SetBool(_animIDGrounded, true);
+				_animator.SetBool(_animIDCrouched, _isCrouched);
+			}
+			return true;
+		}
+
+		private void TryStepUpStairs(Vector3 moveDir, float desiredDist, Vector3 preMovePos)
+		{
+			if (desiredDist < 0.002f) return;
+			float actualHoriz = new Vector2(transform.position.x - preMovePos.x, transform.position.z - preMovePos.z).magnitude;
+			if (actualHoriz >= desiredDist * 0.48f) return;
+
+			Vector3 flatDir = new Vector3(moveDir.x, 0f, moveDir.z);
+			if (flatDir.sqrMagnitude < 1e-4f) return;
+			flatDir.Normalize();
+
+			float probeDist = _controller.radius + 0.18f;
+			Vector3 rayStart = preMovePos + Vector3.up * 0.62f + flatDir * probeDist;
+			RaycastHit[] hits = Physics.RaycastAll(rayStart, Vector3.down, 0.58f, ~0, QueryTriggerInteraction.Ignore);
+			float bestY = float.MinValue;
+			RaycastHit bestHit = default;
+			bool found = false;
+			for (int i = 0; i < hits.Length; i++)
+			{
+				var c = hits[i].collider;
+				if (c == null || c.transform.IsChildOf(transform)) continue;
+				if (c.GetComponentInParent<BotAgent>() != null || c.GetComponentInParent<NetworkPlayerAvatar>() != null) continue;
+				if (hits[i].normal.y < 0.62f) continue;
+				float dy = hits[i].point.y - preMovePos.y;
+				if (dy <= 0.05f || dy > 0.58f) continue;
+				if (hits[i].point.y > bestY)
+				{
+					bestY = hits[i].point.y;
+					bestHit = hits[i];
+					found = true;
+				}
+			}
+			if (!found) return;
+
+			float stepLift = bestHit.point.y - transform.position.y;
+			if (stepLift <= 0.02f || stepLift > 0.60f) return;
+
+			float r = _controller.radius * 0.85f;
+			Vector3 capBot = new Vector3(bestHit.point.x, bestHit.point.y + r + 0.08f, bestHit.point.z);
+			Vector3 capTop = new Vector3(bestHit.point.x, bestHit.point.y + _controller.height - r - 0.04f, bestHit.point.z);
+			int blockCount = Physics.OverlapCapsuleNonAlloc(capBot, capTop, r, _stairHeadroomHits, ~0, QueryTriggerInteraction.Ignore);
+			for (int i = 0; i < blockCount; i++)
+			{
+				var c = _stairHeadroomHits[i];
+				if (c == null || c.transform.IsChildOf(transform)) continue;
+				if (c.GetComponentInParent<BotAgent>() != null || c.GetComponentInParent<NetworkPlayerAvatar>() != null) continue;
+				return;
+			}
+
+			_controller.Move(new Vector3(0f, stepLift + 0.02f, 0f) + flatDir * Mathf.Max(0.02f, desiredDist - actualHoriz));
+		}
+
 		private void JumpAndGravity()
 		{
 			if (Grounded)
@@ -873,10 +1059,10 @@ namespace StarterAssets
 				if (!buyFrozen && !plantFrozen && KerekeInput.WasPressedThisFrame(GameAction.Jump) && _jumpTimeoutDelta <= 0.0f)
 				{
 					_verticalVelocity = Mathf.Sqrt(JumpHeight * -2f * Gravity);
-					PlayLocalStepClip(JumpAudioClip != null ? JumpAudioClip : TacticalCombatFX.GetFallbackJumpClip(), 0.28f, Random.Range(0.96f, 1.05f));
+					PlayLocalStepClip(JumpAudioClip != null ? JumpAudioClip : TacticalCombatFX.GetFallbackJumpClip(), 0.28f * TacticalAudioSettings.StepsVolume, Random.Range(0.96f, 1.05f));
 					if (_weaponManager != null)
 					{
-						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 9.0f, _weaponManager.playerTeam, _weaponManager);
+						MatchRoundManager.Instance?.BroadcastNoise(transform.position, 10.5f, _weaponManager.playerTeam, _weaponManager);
 					}
 
 					if (_hasAnimator && AnimateCharacter)

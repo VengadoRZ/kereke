@@ -83,10 +83,10 @@ namespace StarterAssets
         public bool startMatchPausedInMenu = true;
 
         [Header("Round Timing")]
-        public float buyFreezeDuration = 30f;
+        public float buyFreezeDuration = 15f;
         public float roundDuration = 90f;
         public float roundEndDelay = 4.0f;
-        public float buyDuration = 30f;
+        public float buyDuration = 15f;
 
         [Header("Match Rules (MR12 + Overtime 15 + Halftime Swap)")]
         public int targetWinsStandard = 12;
@@ -132,6 +132,16 @@ namespace StarterAssets
         public bool HasSwappedSides { get; private set; }
         public bool IsMatchOver { get; private set; }
         public PlayerTeam? MatchWinner { get; private set; }
+        public bool IsTutorialMode { get; private set; }
+        public bool TutorialMoved { get; private set; }
+        public bool TutorialShot { get; private set; }
+        public bool TutorialSwitchedWeapon { get; private set; }
+        public bool TutorialThrewSmoke { get; private set; }
+        public bool TutorialOpenedShop { get; private set; }
+        public bool TutorialKilledBot { get; private set; }
+        private Vector3 _tutorialStartPos;
+        private float _tutorialGrenadeRefillAt;
+        private readonly List<Vector3> _tutorialBotHomes = new List<Vector3>();
         private bool _isHalftimeRound;
 
         private struct CombatDamageEntry
@@ -204,6 +214,11 @@ namespace StarterAssets
         private GameObject _shotgunVisualTemplate;
         private GameObject _sniperVisualTemplate;
         private GameObject _pistolVisualTemplate;
+        private GameObject _knifeVisualTemplate;
+        private GameObject _c4VisualTemplate;
+        private GameObject _heVisualTemplate;
+        private GameObject _flashVisualTemplate;
+        private GameObject _smokeVisualTemplate;
         private Coroutine _roundEndRoutine;
         private Light _sunLight;
         private Material _runtimeSkybox;
@@ -221,6 +236,8 @@ namespace StarterAssets
                 return;
             }
             Instance = this;
+            buyFreezeDuration = 15f;
+            buyDuration = 15f;
             _playerWm = FindAnyObjectByType<WeaponManager>();
             EnsureSceneAnchorsAndNavMesh();
             BuildTemplates();
@@ -228,6 +245,10 @@ namespace StarterAssets
 
         private void Start()
         {
+            if (GetComponent<KerekeNetworkManager>() == null)
+            {
+                gameObject.AddComponent<KerekeNetworkManager>();
+            }
             if (GetComponent<GameMenuUI>() == null)
             {
                 gameObject.AddComponent<GameMenuUI>();
@@ -258,12 +279,17 @@ namespace StarterAssets
             else
             {
                 PlayerTeam initTeam = _playerWm != null ? _playerWm.playerTeam : PlayerTeam.Terrorist;
-                StartMatchFromMenu(initTeam, Mathf.Max(1, terroristsTargetCount), botDifficulty, "Complejo Táctico (A / B)");
+                StartMatchFromMenu(initTeam, Mathf.Max(1, terroristsTargetCount), botDifficulty, "Complejo Táctico");
             }
         }
 
         public void StartMatchFromMenu(PlayerTeam team, int playersPerTeam, BotDifficulty difficulty, string mapName)
         {
+            IsTutorialMode = false;
+            for (int i = 0; i < _bots.Count; i++)
+            {
+                _bots[i].SetTutorialDummy(false, Vector3.zero);
+            }
             terroristsTargetCount = Mathf.Clamp(playersPerTeam, 1, 12);
             ctsTargetCount = Mathf.Clamp(playersPerTeam, 1, 12);
             botDifficulty = difficulty;
@@ -373,8 +399,8 @@ namespace StarterAssets
                     if (!list.Contains(n)) list.Add(n);
                 }
             }
-            if (_tacticoMapRoot != null) list.Add("Complejo Táctico (A / B)");
-            if (list.Count == 0 && _arenaMapRoot != null) list.Add("Complejo Táctico (A / B)");
+            if (_tacticoMapRoot != null) list.Add("Complejo Táctico");
+            if (list.Count == 0 && _arenaMapRoot != null) list.Add("Complejo Táctico");
             return list;
         }
 
@@ -557,6 +583,8 @@ namespace StarterAssets
                 if (_runtimeSkybox.HasProperty("_GroundColor")) _runtimeSkybox.SetColor("_GroundColor", groundTint);
                 if (_runtimeSkybox.HasProperty("_Exposure")) _runtimeSkybox.SetFloat("_Exposure", skyExp);
             }
+
+            TacticalGraphicsSettings.ApplySceneLightingAndCameras();
         }
 
         private void LocateSceneMaps()
@@ -572,11 +600,11 @@ namespace StarterAssets
                 {
                     if (string.Equals(custom.gameObject.name, "Map_Dust2", System.StringComparison.OrdinalIgnoreCase))
                     {
-                        custom.mapDisplayName = "de_dust2 (A / B)";
+                        custom.mapDisplayName = "de_dust2";
                     }
                     else if (string.Equals(custom.gameObject.name, "Map_Inferno", System.StringComparison.OrdinalIgnoreCase))
                     {
-                        custom.mapDisplayName = "de_inferno (A / B)";
+                        custom.mapDisplayName = "de_inferno";
                     }
                     else if ((custom.gameObject.name + " " + custom.mapDisplayName).ToLowerInvariant().Contains("mansion"))
                     {
@@ -586,10 +614,314 @@ namespace StarterAssets
                     _customMaps.Add(custom);
                 }
             }
+            FixAllMapDirectionalSigns();
+        }
+
+        private void FixAllMapDirectionalSigns()
+        {
+            if (_arenaMapRoot != null) FixDirectionalArrowSignsInRoot(_arenaMapRoot);
+            if (_tacticoMapRoot != null) FixDirectionalArrowSignsInRoot(_tacticoMapRoot);
+            for (int i = 0; i < _customMaps.Count; i++)
+            {
+                if (_customMaps[i] != null) FixDirectionalArrowSignsInRoot(_customMaps[i].gameObject);
+            }
+        }
+
+        public static int FixDirectionalArrowSignsInRoot(GameObject mapRoot, List<string> logReport = null)
+        {
+            if (mapRoot == null) return 0;
+            int fixedCount = 0;
+            var texts = mapRoot.GetComponentsInChildren<TMPro.TMP_Text>(true);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                var txt = texts[i];
+                if (txt == null) continue;
+                string raw = txt.text;
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+
+                string trimmed = raw.Trim();
+                bool isDirectionalSign =
+                    trimmed.Contains("^") || trimmed.Contains("↑") || trimmed.Contains("▲") ||
+                    trimmed.Contains("↓") || trimmed.Contains("▼") || trimmed.Contains("→") ||
+                    trimmed.Contains("←") || trimmed.EndsWith("->") || trimmed.EndsWith("<-");
+
+                if (!isDirectionalSign)
+                {
+                    // También registrar si ya fue corregido en escena previamente
+                    if (txt.transform.Find("Kereke_SignArrow") != null)
+                    {
+                        logReport?.Add($"{mapRoot.name}/{txt.gameObject.name}: \"{trimmed}\" (arrow already built)");
+                    }
+                    continue;
+                }
+
+                float dirAngle = 0f; // 0 = Arriba (+Y)
+                if (trimmed.Contains("↓") || trimmed.Contains("▼")) dirAngle = 180f;
+                else if (trimmed.Contains("→") || trimmed.EndsWith("->")) dirAngle = -90f;
+                else if (trimmed.Contains("←") || trimmed.EndsWith("<-")) dirAngle = 90f;
+
+                string clean = trimmed
+                    .Replace("->", "")
+                    .Replace("<-", "")
+                    .Replace("^", "")
+                    .Replace("↑", "")
+                    .Replace("▲", "")
+                    .Replace("↓", "")
+                    .Replace("▼", "")
+                    .Replace("→", "")
+                    .Replace("←", "")
+                    .Trim();
+
+                if (string.IsNullOrEmpty(clean)) clean = " ";
+                txt.text = clean;
+
+                Transform oldArrow = txt.transform.Find("Kereke_SignArrow");
+                if (oldArrow != null) DestroySafe(oldArrow.gameObject);
+
+                Vector2 pref = txt.GetPreferredValues(clean);
+                float h = Mathf.Clamp(txt.fontSize * 0.082f, 0.14f, 1.15f);
+                float rectW = txt.rectTransform != null ? txt.rectTransform.rect.width : pref.x;
+                float textRightX;
+                bool isCentered = false;
+                if (txt.alignment == TMPro.TextAlignmentOptions.Left ||
+                    txt.alignment == TMPro.TextAlignmentOptions.TopLeft ||
+                    txt.alignment == TMPro.TextAlignmentOptions.BottomLeft)
+                {
+                    textRightX = -rectW * 0.5f + pref.x;
+                }
+                else if (txt.alignment == TMPro.TextAlignmentOptions.Right ||
+                         txt.alignment == TMPro.TextAlignmentOptions.TopRight ||
+                         txt.alignment == TMPro.TextAlignmentOptions.BottomRight)
+                {
+                    textRightX = rectW * 0.5f - h * 0.25f;
+                }
+                else
+                {
+                    textRightX = pref.x * 0.5f;
+                    isCentered = true;
+                }
+
+                if (isCentered)
+                {
+                    Vector3 rightInParent = txt.transform.parent != null
+                        ? txt.transform.parent.InverseTransformDirection(txt.transform.right)
+                        : txt.transform.right;
+                    txt.transform.localPosition += rightInParent * (-h * 0.24f * txt.transform.lossyScale.x);
+                }
+
+                var arrowGo = new GameObject("Kereke_SignArrow");
+                arrowGo.transform.SetParent(txt.transform, false);
+                arrowGo.transform.localPosition = new Vector3(textRightX + h * 0.72f, 0f, -0.006f);
+                arrowGo.transform.localRotation = Quaternion.Euler(0f, 0f, dirAngle);
+
+                Shader unlit = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Standard");
+                Material arrowMat = new Material(unlit) { color = txt.color };
+
+                float w = h * 0.135f;
+                float shaftLen = h * 0.80f;
+                float wingLen = h * 0.44f;
+                float apexY = h * 0.40f;
+
+                var shaft = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                shaft.name = "ArrowShaft";
+                var sCol = shaft.GetComponent<Collider>();
+                if (sCol != null) DestroySafe(sCol);
+                shaft.transform.SetParent(arrowGo.transform, false);
+                shaft.transform.localPosition = new Vector3(0f, apexY - shaftLen * 0.5f, 0f);
+                shaft.transform.localScale = new Vector3(w, shaftLen, 0.01f);
+                shaft.GetComponent<Renderer>().sharedMaterial = arrowMat;
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var wingPivot = new GameObject(side < 0 ? "ArrowWingL_Pivot" : "ArrowWingR_Pivot");
+                    wingPivot.transform.SetParent(arrowGo.transform, false);
+                    wingPivot.transform.localPosition = new Vector3(0f, apexY, 0f);
+                    wingPivot.transform.localRotation = Quaternion.Euler(0f, 0f, side * -42f);
+
+                    var wing = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    wing.name = side < 0 ? "ArrowWingL" : "ArrowWingR";
+                    var wCol = wing.GetComponent<Collider>();
+                    if (wCol != null) DestroySafe(wCol);
+                    wing.transform.SetParent(wingPivot.transform, false);
+                    wing.transform.localPosition = new Vector3(0f, -wingLen * 0.5f, 0f);
+                    wing.transform.localScale = new Vector3(w, wingLen, 0.01f);
+                    wing.GetComponent<Renderer>().sharedMaterial = arrowMat;
+                }
+
+                fixedCount++;
+                logReport?.Add($"{mapRoot.name}/{txt.gameObject.name}: \"{trimmed}\" -> \"{clean}\" + 3D arrow (h={h:F2})");
+            }
+            return fixedCount;
+        }
+
+        private static void DestroySafe(Object obj)
+        {
+            if (obj == null) return;
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+            {
+                DestroyImmediate(obj);
+                return;
+            }
+#endif
+            Destroy(obj);
+        }
+
+        public void NotifyTutorialShot() { if (IsTutorialMode) TutorialShot = true; }
+        public void NotifyTutorialWeaponSwitch() { if (IsTutorialMode) TutorialSwitchedWeapon = true; }
+        public void NotifyTutorialSmoke()
+        {
+            if (!IsTutorialMode) return;
+            TutorialThrewSmoke = true;
+            _tutorialGrenadeRefillAt = Time.time + 1.5f;
+        }
+        public void NotifyTutorialOpenedShop() { if (IsTutorialMode) TutorialOpenedShop = true; }
+        public void NotifyTutorialBotKilled() { if (IsTutorialMode) TutorialKilledBot = true; }
+
+        public void StartTutorialMode()
+        {
+            KerekeNetworkManager.Instance?.ShutdownNetworkSession(false);
+            IsTutorialMode = true;
+            TutorialMoved = false;
+            TutorialShot = false;
+            TutorialSwitchedWeapon = false;
+            TutorialThrewSmoke = false;
+            TutorialOpenedShop = false;
+            TutorialKilledBot = false;
+            _tutorialGrenadeRefillAt = 0f;
+
+            terroristsTargetCount = 2;
+            ctsTargetCount = 1;
+            botDifficulty = BotDifficulty.Facil;
+            IsMatchStarted = true;
+            TerroristScore = 0;
+            CTScore = 0;
+            RoundNumber = 1;
+            CurrentTargetWins = 1;
+            IsOvertime = false;
+            HasSwappedSides = false;
+            IsMatchOver = false;
+            MatchWinner = null;
+            _isHalftimeRound = false;
+            _killFeed.Clear();
+
+            ApplyMapSelection("Complejo Táctico");
+
+            Time.timeScale = 1f;
+            WeaponManager.IsGameMenuBlockingInput = false;
+
+            if (_playerWm == null) _playerWm = FindAnyObjectByType<WeaponManager>();
+            CleanupSceneRoundObjects();
+            _combatants.Clear();
+            _tutorialBotHomes.Clear();
+
+            Vector3 pPos = Vector3.zero;
+            Quaternion pRot = Quaternion.identity;
+            if (_playerWm != null)
+            {
+                _playerWm.SetTeam(PlayerTeam.CounterTerrorist, false);
+                pPos = GetSlotSpawnPosition(ctSpawn, 0, out pRot);
+                _playerWm.RespawnForNewRound(pPos, pRot, false, true);
+                _playerWm.InitializeTutorialLoadout();
+                _tutorialStartPos = _playerWm.transform.position;
+                _combatants.Add(_playerWm);
+                var inp = _playerWm.GetComponent<StarterAssetsInputs>();
+                if (inp != null) inp.SetCursorState(true);
+            }
+
+            Vector3 frontCandidate = pPos + (pRot * Vector3.forward) * 14f;
+            if (UnityEngine.AI.NavMesh.SamplePosition(frontCandidate, out UnityEngine.AI.NavMeshHit navHit1, 6f, UnityEngine.AI.NavMesh.AllAreas))
+            {
+                frontCandidate = navHit1.position;
+            }
+            else if (bombSiteA != null)
+            {
+                frontCandidate = bombSiteA.position;
+            }
+            Vector3 secondCandidate = bombSiteA != null ? bombSiteA.position : GetSlotSpawnPosition(terroristSpawn, 0, out _);
+            if (Vector3.Distance(frontCandidate, secondCandidate) < 4f)
+            {
+                secondCandidate = GetSlotSpawnPosition(terroristSpawn, 0, out _);
+            }
+            if (UnityEngine.AI.NavMesh.SamplePosition(secondCandidate, out UnityEngine.AI.NavMeshHit navHit2, 6f, UnityEngine.AI.NavMesh.AllAreas))
+            {
+                secondCandidate = navHit2.position;
+            }
+
+            _tutorialBotHomes.Add(frontCandidate);
+            _tutorialBotHomes.Add(secondCandidate);
+
+            ShuffleMatchBotNames();
+            for (int i = 0; i < 2; i++)
+            {
+                var bot = GetOrCreateBot(i, PlayerTeam.Terrorist);
+                Vector3 bPos = _tutorialBotHomes[i];
+                Vector3 toPlayer = pPos - bPos;
+                toPlayer.y = 0f;
+                Quaternion bRot = toPlayer.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(toPlayer.normalized) : Quaternion.identity;
+                bot.SetTutorialDummy(true, bPos);
+                bot.PrepareAndSpawnForRound(bPos, bRot, false, BotDifficulty.Facil, true);
+                _combatants.Add(bot);
+            }
+            for (int k = 2; k < _bots.Count; k++)
+            {
+                _bots[k].SetTutorialDummy(false, Vector3.zero);
+                _bots[k].gameObject.SetActive(false);
+            }
+
+            Phase = RoundPhase.Playing;
+            BuyFreezeRemaining = 0f;
+            BuyWindowRemaining = 9999f;
+            RoundTimeRemaining = 9999f;
+            PlayingStartTime = Time.time;
+            RoundBannerTitle = "MODO TUTORIAL";
+            RoundBannerSubtitle = "Muévete, dispara, prueba el humo [4] y la tienda libre [B]";
+            _startBannerUntil = Time.time + 4.0f;
+            RefreshAliveCounts();
+        }
+
+        private void UpdateTutorialMode()
+        {
+            if (_startBannerUntil > 0f && Time.time >= _startBannerUntil)
+            {
+                _startBannerUntil = 0f;
+                RoundBannerTitle = string.Empty;
+                RoundBannerSubtitle = string.Empty;
+            }
+            BuyWindowRemaining = 9999f;
+            RoundTimeRemaining = 9999f;
+
+            if (_playerWm != null)
+            {
+                if (!TutorialMoved && Vector3.Distance(_playerWm.transform.position, _tutorialStartPos) >= 2.2f)
+                {
+                    TutorialMoved = true;
+                }
+                bool refillNades = _tutorialGrenadeRefillAt > 0f && Time.time >= _tutorialGrenadeRefillAt;
+                if (refillNades) _tutorialGrenadeRefillAt = 0f;
+                _playerWm.RefillTutorialResources(refillNades);
+            }
+
+            for (int i = 0; i < 2 && i < _bots.Count; i++)
+            {
+                var bot = _bots[i];
+                if (bot != null && bot.IsTutorialDummy && !bot.IsAlive && bot.TutorialRespawnAt > 0f && Time.time >= bot.TutorialRespawnAt)
+                {
+                    Vector3 bPos = i < _tutorialBotHomes.Count ? _tutorialBotHomes[i] : bot.transform.position;
+                    Vector3 toPlayer = _playerWm != null ? (_playerWm.transform.position - bPos) : Vector3.forward;
+                    toPlayer.y = 0f;
+                    Quaternion bRot = toPlayer.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(toPlayer.normalized) : Quaternion.identity;
+                    bot.TutorialRespawnAt = 0f;
+                    bot.PrepareAndSpawnForRound(bPos, bRot, false, BotDifficulty.Facil, true);
+                }
+            }
+            RefreshAliveCounts();
         }
 
         public void ReturnToMainMenu()
         {
+            IsTutorialMode = false;
+            KerekeNetworkManager.Instance?.ShutdownNetworkSession(false);
             if (_roundEndRoutine != null)
             {
                 StopCoroutine(_roundEndRoutine);
@@ -599,6 +931,7 @@ namespace StarterAssets
             CleanupSceneRoundObjects();
             for (int i = 0; i < _bots.Count; i++)
             {
+                _bots[i].SetTutorialDummy(false, Vector3.zero);
                 _bots[i].gameObject.SetActive(false);
             }
             Time.timeScale = 0f;
@@ -757,6 +1090,74 @@ namespace StarterAssets
             {
                 _pistolVisualTemplate = BuildBotPistolVisual(pistolWeapon.weaponObject);
             }
+
+            // Plantilla 3ra persona para Cuchillo (slot 3), C4 (slot 4) y Granadas (slots 5-7)
+            var knifeWeapon = _playerWm.weapons.Find(w => w.slotNumber == 3);
+            if (knifeWeapon != null && knifeWeapon.weaponObject != null)
+            {
+                _knifeVisualTemplate = BuildPickupGunVisual(knifeWeapon.weaponObject, "BotTemplate_Knife", 0.30f, true);
+            }
+            if (_playerWm.c4WorldPrefab != null)
+            {
+                _c4VisualTemplate = BuildThirdPersonC4Visual(_playerWm.c4WorldPrefab);
+            }
+            _heVisualTemplate = BuildThirdPersonGrenadeVisual(GrenadeType.HE, "BotTemplate_HE");
+            _flashVisualTemplate = BuildThirdPersonGrenadeVisual(GrenadeType.Flash, "BotTemplate_Flash");
+            _smokeVisualTemplate = BuildThirdPersonGrenadeVisual(GrenadeType.Smoke, "BotTemplate_Smoke");
+        }
+
+        private GameObject BuildThirdPersonC4Visual(GameObject c4Prefab)
+        {
+            var root = new GameObject("BotTemplate_C4");
+            root.transform.SetParent(transform, false);
+            root.SetActive(false);
+
+            var c4Inst = Instantiate(c4Prefab, root.transform, false);
+            c4Inst.SetActive(true);
+            foreach (var c in c4Inst.GetComponentsInChildren<Collider>(true)) DestroySafe(c);
+            foreach (var rb in c4Inst.GetComponentsInChildren<Rigidbody>(true)) DestroySafe(rb);
+            foreach (var mb in c4Inst.GetComponentsInChildren<MonoBehaviour>(true)) DestroySafe(mb);
+
+            Bounds b = default;
+            bool hasB = false;
+            foreach (var r in c4Inst.GetComponentsInChildren<Renderer>(true))
+            {
+                r.enabled = true;
+                if (!hasB) { b = r.bounds; hasB = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            if (hasB)
+            {
+                Vector3 localCenter = root.transform.InverseTransformPoint(b.center);
+                float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                float scale = maxDim > 1e-4f ? (0.30f / maxDim) : 1f;
+                c4Inst.transform.localScale *= scale;
+                c4Inst.transform.localPosition = -(localCenter * scale);
+            }
+            return root;
+        }
+
+        private GameObject BuildThirdPersonGrenadeVisual(GrenadeType type, string tplName)
+        {
+            var root = new GameObject(tplName);
+            root.transform.SetParent(transform, false);
+            root.SetActive(false);
+
+            if (!ThrownGrenade.TryBuildGrenadeSkinVisual(type, root.transform, 0.20f, Vector3.zero))
+            {
+                Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                Color col = type == GrenadeType.HE
+                    ? new Color(0.24f, 0.34f, 0.18f)
+                    : (type == GrenadeType.Flash ? new Color(0.75f, 0.78f, 0.82f) : new Color(0.25f, 0.32f, 0.38f));
+                var prim = GameObject.CreatePrimitive(type == GrenadeType.HE ? PrimitiveType.Sphere : PrimitiveType.Cylinder);
+                var pCol = prim.GetComponent<Collider>();
+                if (pCol != null) DestroySafe(pCol);
+                prim.transform.SetParent(root.transform, false);
+                prim.transform.localScale = type == GrenadeType.HE ? new Vector3(0.095f, 0.115f, 0.095f) : new Vector3(0.075f, 0.085f, 0.075f);
+                prim.GetComponent<Renderer>().sharedMaterial = new Material(lit) { color = col };
+            }
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true)) r.enabled = true;
+            return root;
         }
 
         private GameObject CloneCharacterTemplate(GameObject src, string tplName)
@@ -839,45 +1240,113 @@ namespace StarterAssets
             var holder = new GameObject("PistolParts");
             holder.transform.SetParent(root.transform, false);
 
-            Bounds combined = default;
-            bool hasBounds = false;
+            bool wasActive = pistolFps.activeSelf;
+            pistolFps.SetActive(true);
+            var anim = pistolFps.GetComponentInChildren<Animator>(true);
+            if (anim != null)
+            {
+                anim.Play("Idle", 0, 0f);
+                anim.Update(0f);
+            }
+
+            Transform refTr = pistolFps.transform.parent != null ? pistolFps.transform.parent : pistolFps.transform;
+            Quaternion invBasis = Quaternion.Inverse(refTr.rotation);
+
             foreach (var smr in pistolFps.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                string n = smr.name.ToLower();
-                if (n.Contains("hand") || n.Contains("eyelash")) continue;
+                if (smr == null || smr.sharedMesh == null) continue;
+                string n = smr.name.ToLowerInvariant();
+                bool looksLikeGun = n.Contains("mark23") || n.Contains("slide") || n.Contains("barrel") || n.Contains("trigger") || n.Contains("mag") || n.Contains("suppressor") || n.Contains("pistol");
+                bool isHands = !looksLikeGun && (n.Contains("hand") || n.Contains("arm") || n.Contains("glove") || n.Contains("sleeve") || n.Contains("eyelash") || (smr.bones != null && smr.bones.Length >= 20));
+                if (!isHands && smr.sharedMaterials != null)
+                {
+                    for (int m = 0; m < smr.sharedMaterials.Length; m++)
+                    {
+                        var mat = smr.sharedMaterials[m];
+                        if (mat == null) continue;
+                        string mn = mat.name.ToLowerInvariant();
+                        if (mn.Contains("hand") || mn.Contains("glove") || mn.Contains("arm") || mn.Contains("sleeve"))
+                        {
+                            isHands = true;
+                            break;
+                        }
+                    }
+                }
+                if (isHands) continue;
+
                 var baked = new Mesh();
                 baked.name = smr.name + "_Baked";
                 smr.BakeMesh(baked);
                 var part = new GameObject(smr.name);
                 part.transform.SetParent(holder.transform, false);
+                part.transform.localPosition = invBasis * (smr.transform.position - pistolFps.transform.position);
+                part.transform.localRotation = invBasis * smr.transform.rotation;
+                part.transform.localScale = smr.transform.lossyScale;
                 var pmf = part.AddComponent<MeshFilter>();
                 pmf.sharedMesh = baked;
                 var pmr = part.AddComponent<MeshRenderer>();
                 pmr.sharedMaterials = smr.sharedMaterials;
-                if (!hasBounds)
-                {
-                    combined = baked.bounds;
-                    hasBounds = true;
-                }
-                else
-                {
-                    combined.Encapsulate(baked.bounds);
-                }
             }
 
+            foreach (var mf in pistolFps.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf == null || mf.sharedMesh == null) continue;
+                string n = mf.name.ToLowerInvariant();
+                if (n.Contains("hand") || n.Contains("arm") || n.Contains("glove") || n.Contains("sleeve") || n.Contains("eyelash")) continue;
+                var mr = mf.GetComponent<MeshRenderer>();
+                if (mr == null) continue;
+                var part = new GameObject(mf.name);
+                part.transform.SetParent(holder.transform, false);
+                part.transform.localPosition = invBasis * (mf.transform.position - pistolFps.transform.position);
+                part.transform.localRotation = invBasis * mf.transform.rotation;
+                part.transform.localScale = mf.transform.lossyScale;
+                var pmf = part.AddComponent<MeshFilter>();
+                pmf.sharedMesh = mf.sharedMesh;
+                var pmr = part.AddComponent<MeshRenderer>();
+                pmr.sharedMaterials = mr.sharedMaterials;
+            }
+
+            pistolFps.SetActive(wasActive);
+
+            root.SetActive(true);
+            Bounds combined = default;
+            bool hasBounds = false;
+            foreach (var r in holder.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                if (!hasBounds) { combined = r.bounds; hasBounds = true; }
+                else combined.Encapsulate(r.bounds);
+            }
+
+            float muzzleZ = 0.16f;
             if (hasBounds)
             {
-                // Centrar para que (0,0,0) quede en la empuñadura/gatillo de la pistola
-                holder.transform.localPosition = -combined.center + new Vector3(0f, 0.025f, 0.035f);
+                float maxHoriz = Mathf.Max(combined.size.x, combined.size.z);
+                float maxDim = Mathf.Max(maxHoriz, combined.size.y);
+                float scale = maxDim > 1e-4f ? Mathf.Clamp(0.22f / maxDim, 0.40f, 2.0f) : 1f;
+                holder.transform.localScale = Vector3.one * scale;
+
+                // Posicionar la empuñadura superior (bajo el guardamonte) en (0,0,0) entre ambas palmas
+                Vector3 rootOrigin = root.transform.position;
+                Vector3 localCenter = combined.center - rootOrigin;
+                Vector3 localMin = combined.min - rootOrigin;
+                Vector3 localMax = combined.max - rootOrigin;
+                Vector3 gripLocal = new Vector3(
+                    localCenter.x,
+                    localMin.y + combined.size.y * 0.50f,
+                    localMin.z + combined.size.z * 0.26f);
+                holder.transform.localPosition = -(gripLocal * scale);
+                muzzleZ = (localMax.z * scale) + holder.transform.localPosition.z;
             }
             else
             {
                 holder.transform.localPosition = new Vector3(-0.09f, -1.23f, -0.02f);
             }
+            root.SetActive(false);
 
             var muzzle = new GameObject("BotMuzzle");
             muzzle.transform.SetParent(root.transform, false);
-            muzzle.transform.localPosition = new Vector3(0f, 0.045f, 0.14f);
+            muzzle.transform.localPosition = new Vector3(0f, 0.045f, Mathf.Max(0.12f, muzzleZ));
 
             return root;
         }
@@ -1155,6 +1624,8 @@ namespace StarterAssets
             return false;
         }
 
+        private int _nextPickupNetId = 1;
+
         public DroppedWeaponPickup SpawnDroppedWeapon(
             int slotNumber,
             string weaponName,
@@ -1165,23 +1636,68 @@ namespace StarterAssets
             Transform droppedByActor = null,
             float ownerBlockDuration = 0.85f)
         {
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsClientOnly)
+            {
+                NetworkMatchState.Instance?.RequestSpawnDroppedPickupRpc(
+                    slotNumber, weaponName ?? string.Empty, clipAmmo, reserveAmmo, worldPos, tossForward);
+                return null;
+            }
+
             if (slotNumber == 4)
             {
                 if (DroppedWeaponPickup.FindActiveDroppedC4() != null || IsC4PlantedActive())
                 {
                     return null;
                 }
-                GameObject c4Tpl = _playerWm != null ? _playerWm.c4WorldPrefab : null;
-                return DroppedWeaponPickup.Spawn(4, "C4", 1, 0, c4Tpl, worldPos, tossForward, droppedByActor, ownerBlockDuration);
             }
 
-            GameObject tpl = ResolveWeaponVisualTemplate(slotNumber, weaponName);
-            return DroppedWeaponPickup.Spawn(slotNumber, weaponName, clipAmmo, reserveAmmo, tpl, worldPos, tossForward, droppedByActor, ownerBlockDuration);
+            GameObject tpl = ResolvePickupVisualTemplate(slotNumber, weaponName);
+            DroppedWeaponPickup pickup = DroppedWeaponPickup.Spawn(slotNumber, weaponName, clipAmmo, reserveAmmo, tpl, worldPos, tossForward, droppedByActor, ownerBlockDuration);
+            if (pickup != null && KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession)
+            {
+                pickup.networkPickupId = _nextPickupNetId++;
+                NetworkMatchState.Instance?.BroadcastSpawnDroppedPickup(pickup);
+            }
+            return pickup;
         }
+
+        public void SpawnNetworkPickupClient(int networkPickupId, int slotNumber, string weaponName, int clipAmmo, int reserveAmmo, Vector3 exactPos, Quaternion exactRot, Transform droppedByActor)
+        {
+            GameObject tpl = ResolvePickupVisualTemplate(slotNumber, weaponName);
+            DroppedWeaponPickup.SpawnAtExactPose(networkPickupId, slotNumber, weaponName, clipAmmo, reserveAmmo, tpl, exactPos, exactRot, droppedByActor, 0.85f);
+        }
+
+        public void ConsumeDroppedPickup(DroppedWeaponPickup pickup)
+        {
+            if (pickup == null) return;
+            pickup.consumed = true;
+            int netId = pickup.networkPickupId;
+            Destroy(pickup.gameObject);
+            if (netId > 0 && KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession)
+            {
+                NetworkMatchState.Instance?.BroadcastConsumeDroppedPickup(netId);
+            }
+        }
+
+        private GameObject ResolvePickupVisualTemplate(int slotNumber, string weaponName)
+        {
+            if (slotNumber == 4) return _playerWm != null ? _playerWm.c4WorldPrefab : null;
+            if (slotNumber >= 5) return null; // Granadas y Kit de desactivación construyen su propio modelo 3D
+            return ResolveWeaponVisualTemplate(slotNumber, weaponName);
+        }
+
+        public RuntimeAnimatorController BotAnimatorController => botAnimatorController;
+        public GameObject GetCharacterTemplate(PlayerTeam team) => team == PlayerTeam.Terrorist ? (_terroristTemplate ?? _ctTemplate) : (_ctTemplate ?? _terroristTemplate);
+        public GameObject ResolveWeaponVisualTemplatePublic(int slotNumber, string weaponName) => ResolveWeaponVisualTemplate(slotNumber, weaponName);
 
         private GameObject ResolveWeaponVisualTemplate(int slotNumber, string weaponName)
         {
             if (slotNumber == 2) return _pistolVisualTemplate;
+            if (slotNumber == 3) return _knifeVisualTemplate;
+            if (slotNumber == 4) return _c4VisualTemplate;
+            if (slotNumber == 5) return _heVisualTemplate;
+            if (slotNumber == 6) return _flashVisualTemplate;
+            if (slotNumber == 7) return _smokeVisualTemplate;
             if (!string.IsNullOrEmpty(weaponName))
             {
                 if (weaponName.IndexOf("AK-47", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -1249,10 +1765,10 @@ namespace StarterAssets
             if (swappedNow)
             {
                 string newSideLabel = (_playerWm != null && _playerWm.playerTeam == PlayerTeam.CounterTerrorist)
-                    ? "POLICÍA (SWAT)"
+                    ? "POLICÍA SWAT"
                     : "TERRORISTA";
                 RoundBannerTitle = "¡CAMBIO DE BANDO!";
-                RoundBannerSubtitle = $"Ahora eres {newSideLabel} • Ronda de Pistolas (2.ª mitad)";
+                RoundBannerSubtitle = $"Ahora eres {newSideLabel} • Ronda de Pistolas";
                 _startBannerUntil = Time.time + 4.0f;
             }
             else
@@ -1303,6 +1819,19 @@ namespace StarterAssets
             _bots.AddRange(prevTBots);
             _bots.AddRange(inactiveBots);
 
+            // Cambiar bando de jugadores humanos remotos conectados
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession)
+            {
+                for (int i = 0; i < NetworkPlayerAvatar.ActiveAvatars.Count; i++)
+                {
+                    var av = NetworkPlayerAvatar.ActiveAvatars[i];
+                    if (av != null && !av.IsOwner && av.IsSpawned)
+                    {
+                        av.ServerSwapTeam();
+                    }
+                }
+            }
+
             // Cambiar bando y reiniciar economia del jugador local para ronda de pistolas de la 2da mitad (manteniendo bajas/muertes)
             if (_playerWm == null) _playerWm = FindAnyObjectByType<WeaponManager>();
             if (_playerWm != null)
@@ -1318,14 +1847,6 @@ namespace StarterAssets
             Debug.Log($"[Kereke] ¡CAMBIO DE BANDO tras Ronda {RoundNumber}! Nuevo marcador T:{TerroristScore} - CT:{CTScore}");
         }
 
-        public void SkipBuyFreezePhase()
-        {
-            if (!IsBuyFreezeActive) return;
-            BuyFreezeRemaining = 0f;
-            BuyWindowRemaining = 0f;
-            BeginActiveRound();
-        }
-
         private void BeginActiveRound()
         {
             if (Phase != RoundPhase.BuyFreeze) return;
@@ -1336,9 +1857,61 @@ namespace StarterAssets
             RoundBannerSubtitle = (RoundNumber <= 1 || _isHalftimeRound) ? "Ronda de Pistolas — ¡A luchar!" : "¡A luchar!";
             _startBannerUntil = Time.time + 2.2f;
             TacticalWeaponAudio.PlayRadio("letsgo", 0.78f);
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession && NetworkMatchState.Instance != null)
+            {
+                NetworkMatchState.Instance.SyncRoundBannerClientRpc(RoundBannerTitle, RoundBannerSubtitle, 2.2f);
+            }
         }
 
-        private void CleanupSceneRoundObjects()
+        public void ApplyClientNetworkMatchStart(string mapName, int playersPerTeam, BotDifficulty difficulty)
+        {
+            terroristsTargetCount = Mathf.Clamp(playersPerTeam, 1, 12);
+            ctsTargetCount = Mathf.Clamp(playersPerTeam, 1, 12);
+            botDifficulty = difficulty;
+            IsMatchStarted = true;
+            IsMatchOver = false;
+            MatchWinner = null;
+            _killFeed.Clear();
+            ApplyMapSelection(mapName);
+
+            Time.timeScale = 1f;
+            WeaponManager.IsGameMenuBlockingInput = false;
+            if (_playerWm == null) _playerWm = FindAnyObjectByType<WeaponManager>();
+            if (_playerWm != null)
+            {
+                PlayerTeam myTeam = NetworkPlayerAvatar.LocalAvatar != null ? NetworkPlayerAvatar.LocalAvatar.Team : _playerWm.playerTeam;
+                _playerWm.ResetMatchStats();
+                _playerWm.SetTeam(myTeam, false);
+                _playerWm.InitializeMatchEconomy(false);
+                var inp = _playerWm.GetComponent<StarterAssetsInputs>();
+                if (inp != null) inp.SetCursorState(true);
+            }
+            CleanupSceneRoundObjects();
+        }
+
+        public void ReceiveClientKillFeed(string killerName, PlayerTeam? killerTeam, string victimName, PlayerTeam victimTeam, string weaponName, bool isHeadshot)
+        {
+            _killFeed.Insert(0, new KillFeedEntry
+            {
+                killerName = killerName,
+                killerTeam = killerTeam,
+                victimName = victimName,
+                victimTeam = victimTeam,
+                weaponName = weaponName,
+                isHeadshot = isHeadshot,
+                timestamp = Time.time
+            });
+            while (_killFeed.Count > 8) _killFeed.RemoveAt(_killFeed.Count - 1);
+        }
+
+        public void ApplyClientRoundBanner(string title, string subtitle, float duration)
+        {
+            RoundBannerTitle = title;
+            RoundBannerSubtitle = subtitle;
+            _startBannerUntil = Time.time + duration;
+        }
+
+        public void CleanupSceneRoundObjects()
         {
             var planted = GameObject.Find("Planted_C4");
             if (planted != null) Destroy(planted);
@@ -1382,8 +1955,12 @@ namespace StarterAssets
 
             bool bombMode = IsBombModeEnabled;
             bool c4Assigned = false;
+            int humanT = 0;
+            int humanCT = 0;
             if (_playerWm != null)
             {
+                if (pTeam == PlayerTeam.Terrorist) humanT++;
+                else humanCT++;
                 bool givePlayerC4 = bombMode && pTeam == PlayerTeam.Terrorist && terroristsTargetCount > 0 && !c4Assigned;
                 if (givePlayerC4) c4Assigned = true;
                 Transform pAnchor = pTeam == PlayerTeam.Terrorist ? terroristSpawn : ctSpawn;
@@ -1393,15 +1970,32 @@ namespace StarterAssets
             }
             _playerDiedLastRound = false;
 
-            int botNeedT = Mathf.Max(0, terroristsTargetCount - (pTeam == PlayerTeam.Terrorist ? 1 : 0));
-            int botNeedCT = Mathf.Max(0, ctsTargetCount - (pTeam == PlayerTeam.CounterTerrorist ? 1 : 0));
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession)
+            {
+                for (int i = 0; i < NetworkPlayerAvatar.ActiveAvatars.Count; i++)
+                {
+                    var av = NetworkPlayerAvatar.ActiveAvatars[i];
+                    if (av == null || av.IsOwner || !av.IsSpawned) continue;
+                    PlayerTeam rTeam = av.Team;
+                    int slotIdx = rTeam == PlayerTeam.Terrorist ? humanT++ : humanCT++;
+                    Transform rAnchor = rTeam == PlayerTeam.Terrorist ? terroristSpawn : ctSpawn;
+                    Vector3 rPos = GetSlotSpawnPosition(rAnchor, slotIdx, out Quaternion rRot);
+                    bool giveRemoteC4 = bombMode && rTeam == PlayerTeam.Terrorist && !c4Assigned;
+                    if (giveRemoteC4) c4Assigned = true;
+                    av.SpawnForRoundClientRpc(rPos, rRot, giveRemoteC4, !isPistolRound);
+                    _combatants.Add(av);
+                }
+            }
+
+            int botNeedT = Mathf.Max(0, terroristsTargetCount - humanT);
+            int botNeedCT = Mathf.Max(0, ctsTargetCount - humanCT);
 
             int idx = 0;
             // Spawnear Bots Terroristas (estrictamente 1 solo C4 por ronda en todo el equipo, o sin C4 en mapas de solo eliminación)
             int nonCarrierIndex = 0;
             for (int i = 0; i < botNeedT; i++)
             {
-                Vector3 pos = GetSlotSpawnPosition(terroristSpawn, i + (pTeam == PlayerTeam.Terrorist ? 1 : 0), out Quaternion rot);
+                Vector3 pos = GetSlotSpawnPosition(terroristSpawn, i + humanT, out Quaternion rot);
                 bool giveBotC4 = bombMode && !c4Assigned;
                 if (giveBotC4) c4Assigned = true;
                 BotAgent bot = GetOrCreateBot(idx++, PlayerTeam.Terrorist);
@@ -1427,7 +2021,7 @@ namespace StarterAssets
             // Spawnear Bots Policías (SWAT)
             for (int i = 0; i < botNeedCT; i++)
             {
-                Vector3 pos = GetSlotSpawnPosition(ctSpawn, i + (pTeam == PlayerTeam.CounterTerrorist ? 1 : 0), out Quaternion rot);
+                Vector3 pos = GetSlotSpawnPosition(ctSpawn, i + humanCT, out Quaternion rot);
                 BotAgent bot = GetOrCreateBot(idx++, PlayerTeam.CounterTerrorist);
                 bot.PrepareAndSpawnForRound(pos, rot, false, botDifficulty, isPistolRound);
                 _combatants.Add(bot);
@@ -1436,9 +2030,16 @@ namespace StarterAssets
             for (int k = idx; k < _bots.Count; k++)
             {
                 _bots[k].gameObject.SetActive(false);
+                _bots[k].NetworkAvatar?.SetServerActive(false);
             }
 
             RefreshAliveCounts();
+
+            if (IsTutorialMode)
+            {
+                UpdateTutorialMode();
+                return;
+            }
         }
 
         private static TerroristTacticalRole AssignTerroristRole(int slotIdx, int nonCarrierTotal, bool isFakeRound)
@@ -1480,7 +2081,23 @@ namespace StarterAssets
             bot.SetExtraPrimaryVisualTemplates(_shotgunVisualTemplate, _sniperVisualTemplate);
             bot.ConfigureForTeam(team, index + 1, this, visualTpl, _gunVisualTemplate, _pistolVisualTemplate, botShootClip,
                 _playerWm != null ? _playerWm.c4WorldPrefab : null, botAnimatorController);
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession)
+            {
+                KerekeNetworkManager.Instance.EnsureBotAvatarFor(bot);
+            }
             return bot;
+        }
+
+        public void SpawnLateJoiningNetworkPlayer(NetworkPlayerAvatar av)
+        {
+            if (av == null || !av.IsSpawned || av.IsOwner || !IsMatchStarted) return;
+            if (KerekeNetworkManager.Instance == null || !KerekeNetworkManager.Instance.IsHostSession) return;
+
+            Transform anchor = av.Team == PlayerTeam.Terrorist ? terroristSpawn : ctSpawn;
+            int slotIdx = 1 + (int)(av.OwnerClientId % 5);
+            Vector3 pos = GetSlotSpawnPosition(anchor, slotIdx, out Quaternion rot);
+            av.SpawnForRoundClientRpc(pos, rot, false, false);
+            if (!_combatants.Contains(av)) _combatants.Add(av);
         }
 
         private Vector3 GetSlotSpawnPosition(Transform anchor, int slotIndex, out Quaternion rot)
@@ -1489,13 +2106,13 @@ namespace StarterAssets
             if (anchor == null)
             {
                 rot = Quaternion.identity;
-                return new Vector3((slotIndex % 4 - 1.5f) * 1.15f, 0.25f, (1 - slotIndex / 4) * 1.35f);
+                return new Vector3((slotIndex % 4 - 1.5f) * 1.85f, 0.25f, (1 - slotIndex / 4) * 1.85f);
             }
             rot = anchor.rotation;
             int col = slotIndex % 4;
             int row = slotIndex / 4;
-            float sideOffset = (col - 1.5f) * 1.15f;
-            float depthOffset = (1 - row) * 1.35f;
+            float sideOffset = (col - 1.5f) * 1.85f;
+            float depthOffset = (1 - row) * 1.85f;
             Vector3 p = anchor.position + anchor.right * sideOffset + anchor.forward * depthOffset;
             p.x = Mathf.Clamp(p.x, minX, maxX);
             p.z = Mathf.Clamp(p.z, minZ, maxZ);
@@ -1506,7 +2123,32 @@ namespace StarterAssets
         {
             if (!_initialized || !IsMatchStarted) return;
 
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsClientOnly)
+            {
+                SyncClientFrameFromNetworkState();
+                RefreshAliveCounts();
+
+            if (IsTutorialMode)
+            {
+                UpdateTutorialMode();
+                return;
+            }
+                if (_startBannerUntil > 0f && Time.time >= _startBannerUntil)
+                {
+                    _startBannerUntil = 0f;
+                    RoundBannerTitle = string.Empty;
+                    RoundBannerSubtitle = string.Empty;
+                }
+                return;
+            }
+
             RefreshAliveCounts();
+
+            if (IsTutorialMode)
+            {
+                UpdateTutorialMode();
+                return;
+            }
 
             if (Phase == RoundPhase.BuyFreeze)
             {
@@ -1575,6 +2217,34 @@ namespace StarterAssets
             }
         }
 
+        private void SyncClientFrameFromNetworkState()
+        {
+            var net = NetworkMatchState.Instance;
+            if (net != null && net.IsSpawned)
+            {
+                RoundNumber = net.NetRoundNumber.Value;
+                TerroristScore = net.NetTerroristScore.Value;
+                CTScore = net.NetCTScore.Value;
+                Phase = (RoundPhase)net.NetPhase.Value;
+                BuyFreezeRemaining = net.NetBuyFreezeRemaining.Value;
+                BuyWindowRemaining = net.NetBuyWindowRemaining.Value;
+                RoundTimeRemaining = net.NetRoundTimeRemaining.Value;
+            }
+
+            _combatants.Clear();
+            if (_playerWm != null) _combatants.Add(_playerWm);
+            for (int i = 0; i < NetworkPlayerAvatar.ActiveAvatars.Count; i++)
+            {
+                var av = NetworkPlayerAvatar.ActiveAvatars[i];
+                if (av != null && !av.IsOwner) _combatants.Add(av);
+            }
+            for (int i = 0; i < NetworkBotAvatar.ActiveBots.Count; i++)
+            {
+                var b = NetworkBotAvatar.ActiveBots[i];
+                if (b != null && b.IsBotActiveInMatch) _combatants.Add(b);
+            }
+        }
+
         public void RefreshAliveCounts()
         {
             int aliveT = 0;
@@ -1609,6 +2279,10 @@ namespace StarterAssets
                 _roundPlanter = planter;
             }
             TacticalWeaponAudio.PlayRadio("bombpl", 0.90f);
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession && planter is BotAgent && C4Bomb.Instance != null && NetworkMatchState.Instance != null)
+            {
+                NetworkMatchState.Instance.BroadcastBombPlantedFromServer(C4Bomb.Instance.transform.position, C4Bomb.Instance.transform.rotation);
+            }
         }
 
         public void NotifyBombDefused(ICombatant defuser)
@@ -1618,6 +2292,10 @@ namespace StarterAssets
                 _roundDefuser = defuser;
             }
             TacticalWeaponAudio.PlayRadio("bombdef", 0.90f);
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession && defuser is BotAgent && NetworkMatchState.Instance != null)
+            {
+                NetworkMatchState.Instance.BroadcastBombDefusedFromServer();
+            }
         }
 
         public void RecordCombatDamage(ICombatant attacker, ICombatant victim, float damageApplied)
@@ -1698,6 +2376,17 @@ namespace StarterAssets
                 {
                     _killFeed.RemoveAt(_killFeed.Count - 1);
                 }
+                if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession && NetworkMatchState.Instance != null)
+                {
+                    int kTeamInt = killerTeam.HasValue ? ((int)killerTeam.Value + 1) : 0;
+                    NetworkMatchState.Instance.SyncKillFeedClientRpc(
+                        killerName ?? string.Empty,
+                        kTeamInt,
+                        victim.DisplayName ?? string.Empty,
+                        (int)victim.Team,
+                        usedWeapon ?? string.Empty,
+                        isHeadshot);
+                }
             }
             if (attacker != null && victim != null && attacker.Team != victim.Team)
             {
@@ -1710,8 +2399,18 @@ namespace StarterAssets
                 {
                     abot.AddMoney(reward);
                 }
+                else if (attacker is NetworkPlayerAvatar anav)
+                {
+                    anav.AddMoneyClientRpc(reward);
+                }
             }
             RefreshAliveCounts();
+
+            if (IsTutorialMode)
+            {
+                UpdateTutorialMode();
+                return;
+            }
         }
 
         private static int GetWeaponKillReward(string weaponName, ICombatant attacker)
@@ -1839,6 +2538,12 @@ namespace StarterAssets
                 int bonus = (c.Team == winner) ? winReward : loseReward;
                 if (c is WeaponManager p) p.AddMoney(bonus);
                 else if (c is BotAgent b) b.AddMoney(bonus);
+                else if (c is NetworkPlayerAvatar nav && nav.IsSpawned) nav.AddMoneyClientRpc(bonus);
+            }
+
+            if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession && NetworkMatchState.Instance != null)
+            {
+                NetworkMatchState.Instance.SyncRoundBannerClientRpc(RoundBannerTitle, RoundBannerSubtitle, 4.2f);
             }
 
             Debug.Log($"[Kereke Ronda {RoundNumber}] {title} — {subtitle} | T:{TerroristScore} - CT:{CTScore} (Meta:{CurrentTargetWins})");

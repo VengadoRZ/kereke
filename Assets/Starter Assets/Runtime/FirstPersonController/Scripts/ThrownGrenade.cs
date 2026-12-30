@@ -358,40 +358,43 @@ namespace StarterAssets
             var root = new GameObject("SmokeCloud_FX");
             root.transform.position = pos + Vector3.up * 0.35f;
 
-            Shader particleShader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
-                ?? Shader.Find("Particles/Standard Unlit")
-                ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended");
+            Shader particleShader = Shader.Find("Sprites/Default")
+                ?? Shader.Find("Universal Render Pipeline/Particles/Unlit")
+                ?? Shader.Find("Universal Render Pipeline/Unlit");
             Material mat = new Material(particleShader);
             Texture2D tex = GetSmokeSoftTexture();
             mat.mainTexture = tex;
             if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
-            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f); // Transparent
-            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
-            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            mat.color = Color.white;
             mat.renderQueue = 3000;
 
-            // Capa densa central (bloquea completamente la vista)
+            var preset = TacticalGraphicsSettings.CurrentPreset;
+            bool lowGfx = preset == GraphicsQualityPreset.BajoCanaima;
+            bool medGfx = preset == GraphicsQualityPreset.Medio;
+
+            // Capa densa central (bloquea la vista; reducida en Modo Canaima para evitar caída de FPS por overdraw)
             var corePs = root.AddComponent<ParticleSystem>();
             var coreMain = corePs.main;
             coreMain.duration = duration;
             coreMain.loop = false;
             coreMain.startLifetime = new ParticleSystem.MinMaxCurve(4.2f, 5.8f);
             coreMain.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.75f);
-            coreMain.startSize = new ParticleSystem.MinMaxCurve(3.0f, 4.6f);
+            coreMain.startSize = lowGfx
+                ? new ParticleSystem.MinMaxCurve(3.6f, 5.1f)
+                : new ParticleSystem.MinMaxCurve(3.0f, 4.6f);
             coreMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
             coreMain.startColor = new Color(0.74f, 0.76f, 0.79f, 0.94f);
-            coreMain.maxParticles = 180;
+            coreMain.maxParticles = lowGfx ? 46 : (medGfx ? 96 : 180);
             coreMain.simulationSpace = ParticleSystemSimulationSpace.World;
             coreMain.gravityModifier = -0.025f;
 
             var coreEmission = corePs.emission;
-            coreEmission.rateOverTime = 26f;
+            coreEmission.rateOverTime = lowGfx ? 8f : (medGfx ? 15f : 26f);
+            short burstCount = (short)(lowGfx ? 12 : (medGfx ? 22 : 36));
             coreEmission.SetBursts(new[]
             {
-                new ParticleSystem.Burst(0.0f, 36),
-                new ParticleSystem.Burst(0.25f, 36)
+                new ParticleSystem.Burst(0.0f, burstCount),
+                new ParticleSystem.Burst(0.25f, burstCount)
             });
 
             var coreShape = corePs.shape;
@@ -468,7 +471,10 @@ namespace StarterAssets
         {
             Vector3 pos = transform.position;
             PlayDetonationAudio(true, pos);
-            SpawnDetonationVisual(pos, new Color(1f, 0.45f, 0.1f, 0.9f), 4.6f, 0.32f);
+            if (!SpawnAnimatedHEExplosion(pos))
+            {
+                SpawnDetonationVisual(pos, new Color(1f, 0.45f, 0.1f, 0.9f), 4.6f, 0.32f);
+            }
 
             const float radius = 9.0f;
             const float innerRadius = 2.5f;
@@ -587,6 +593,24 @@ namespace StarterAssets
             Destroy(sfxGo, clip.length + 0.2f);
         }
 
+        private static GameObject _heExplosionPrefab;
+        private static bool SpawnAnimatedHEExplosion(Vector3 pos)
+        {
+            if (_heExplosionPrefab == null)
+            {
+                _heExplosionPrefab = Resources.Load<GameObject>("FX/HE_Explosion");
+            }
+            if (_heExplosionPrefab == null) return false;
+
+            Vector3 spawnPos = pos;
+            if (Physics.Raycast(pos + Vector3.up * 0.4f, Vector3.down, out RaycastHit gh, 1.4f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                spawnPos = gh.point;
+            }
+            Instantiate(_heExplosionPrefab, spawnPos, Quaternion.identity);
+            return true;
+        }
+
         private static void SpawnDetonationVisual(Vector3 pos, Color col, float scale, float life)
         {
             var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -595,7 +619,7 @@ namespace StarterAssets
             sphere.transform.localScale = Vector3.one * scale;
             var sc = sphere.GetComponent<Collider>();
             if (sc != null) Destroy(sc);
-            var mat = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color"));
+            var mat = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color"));
             mat.color = col;
             sphere.GetComponent<Renderer>().sharedMaterial = mat;
 

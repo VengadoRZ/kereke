@@ -52,6 +52,9 @@ namespace StarterAssets
         private Transform _weaponHolder;
         private Transform _weaponMainBone;
         private Vector3 _defaultWeaponHolderLocalPos;
+        private Quaternion _defaultWeaponHolderLocalRot = Quaternion.identity;
+        private float _wallPullBack = 0f;
+        private readonly RaycastHit[] _wallCheckHits = new RaycastHit[12];
         private WeaponManager _weaponManager;
         private Animator _soldierAnimator;
         private GameObject _currentWeaponObj;
@@ -86,6 +89,7 @@ namespace StarterAssets
             {
                 _weaponHolder = _currentWeaponObj.transform.parent;
                 _defaultWeaponHolderLocalPos = _weaponHolder.localPosition;
+                _defaultWeaponHolderLocalRot = _weaponHolder.localRotation;
             }
         }
 
@@ -182,7 +186,36 @@ namespace StarterAssets
             bool akmSteadyGrip = _isAkmFps && !isReloadingNow && !isInspectingNow;
             bool akmReloadOrInspect = _isAkmFps && (isReloadingNow || isInspectingNow);
             ApplyArmIK(_leftArm, transform.right, transform.forward, chestLow, chestHigh, _weaponMainBone, _weaponSlot, _cameraTransform, _knifeGripWeight, _isLegacyM4Fps && !isReloadingNow, akmSteadyGrip, akmReloadOrInspect, _akmBaseRend, _akmTriggerRend, _akmMagRend);
+            if (_leftArm == null && (_weaponSlot == 5 || _weaponSlot == 6 || _weaponSlot == 7))
+            {
+                LowerLeftArmOutOfView();
+            }
             ApplyArmIK(_rightArm, transform.right, transform.forward, chestLow, chestHigh, _weaponMainBone, _weaponSlot, _cameraTransform, _knifeGripWeight, _isLegacyM4Fps && !isReloadingNow, akmSteadyGrip, akmReloadOrInspect, _akmBaseRend, _akmTriggerRend, _akmMagRend);
+        }
+
+        private void LowerLeftArmOutOfView()
+        {
+            if (_soldadoRoot == null) return;
+            Transform sLeftArm = _soldadoRoot.Find($"{_bonePrefix}Hips/{_bonePrefix}Spine/{_bonePrefix}Spine1/{_bonePrefix}Spine2/{_bonePrefix}LeftShoulder/{_bonePrefix}LeftArm");
+            if (sLeftArm == null) return;
+            Transform sLeftForeArm = sLeftArm.Find($"{_bonePrefix}LeftForeArm");
+            if (sLeftForeArm == null) return;
+            Transform sLeftHand = sLeftForeArm.Find($"{_bonePrefix}LeftHand");
+
+            Vector3 desiredRestDir = (-transform.up * 0.92f - transform.right * 0.24f - transform.forward * 0.20f).normalized;
+            Vector3 curUpperDir = (sLeftForeArm.position - sLeftArm.position).normalized;
+            if (curUpperDir.sqrMagnitude > 1e-6f && desiredRestDir.sqrMagnitude > 1e-6f)
+            {
+                sLeftArm.rotation = Quaternion.FromToRotation(curUpperDir, desiredRestDir) * sLeftArm.rotation;
+            }
+            if (sLeftHand != null)
+            {
+                Vector3 curForeDir = (sLeftHand.position - sLeftForeArm.position).normalized;
+                if (curForeDir.sqrMagnitude > 1e-6f)
+                {
+                    sLeftForeArm.rotation = Quaternion.FromToRotation(curForeDir, desiredRestDir) * sLeftForeArm.rotation;
+                }
+            }
         }
 
         private void UpdateKnifeGripWeight()
@@ -238,7 +271,7 @@ namespace StarterAssets
 
         private void EnsureWeaponWithinArmReach()
         {
-            ArmChain reachChain = (_weaponSlot == 3) ? _rightArm : _leftArm;
+            ArmChain reachChain = (_weaponSlot == 3 || _weaponSlot == 5 || _weaponSlot == 6 || _weaponSlot == 7) ? _rightArm : _leftArm;
             if (_weaponHolder == null || reachChain == null || reachChain.targetHand == null) return;
 
             float ab = Vector3.Distance(reachChain.upper.position, reachChain.lower.position);
@@ -352,7 +385,38 @@ namespace StarterAssets
                                 : new Vector3(0f, 0.004f * k, -0.026f * k);
                         }
                     }
-                    _weaponHolder.localPosition = _defaultWeaponHolderLocalPos + baseOffset + pitchOffset + fireKickOffset;
+                    float targetPull = 0f;
+                    if (_cameraTransform != null)
+                    {
+                        float maxReach = _weaponSlot == 1 ? (_isL96Fps ? 1.06f : 0.92f) : (_weaponSlot == 2 ? 0.64f : 0.56f);
+                        int hitCount = Physics.SphereCastNonAlloc(
+                            _cameraTransform.position,
+                            0.08f,
+                            _cameraTransform.forward,
+                            _wallCheckHits,
+                            maxReach,
+                            ~0,
+                            QueryTriggerInteraction.Ignore);
+                        float closestHit = maxReach;
+                        for (int h = 0; h < hitCount; h++)
+                        {
+                            var col = _wallCheckHits[h].collider;
+                            if (col == null || _wallCheckHits[h].distance <= 0.02f) continue;
+                            if (col.transform.IsChildOf(transform)) continue;
+                            if (col.GetComponentInParent<BotAgent>() != null ||
+                                col.GetComponentInParent<NetworkPlayerAvatar>() != null ||
+                                col.GetComponentInParent<DroppedWeaponPickup>() != null ||
+                                col.GetComponentInParent<ThrownGrenade>() != null) continue;
+                            if (_wallCheckHits[h].distance < closestHit) closestHit = _wallCheckHits[h].distance;
+                        }
+                        targetPull = Mathf.Clamp(maxReach - closestHit, 0f, 0.44f);
+                    }
+                    _wallPullBack = Mathf.MoveTowards(_wallPullBack, targetPull, Time.deltaTime * 4.8f);
+                    float pullRatio = Mathf.Clamp01(_wallPullBack / 0.44f);
+                    Vector3 wallPullOffset = new Vector3(-0.08f * pullRatio, -0.09f * pullRatio, -_wallPullBack);
+
+                    _weaponHolder.localPosition = _defaultWeaponHolderLocalPos + baseOffset + pitchOffset + fireKickOffset + wallPullOffset;
+                    _weaponHolder.localRotation = _defaultWeaponHolderLocalRot * Quaternion.Euler(18f * pullRatio, -28f * pullRatio, 8f * pullRatio);
                 }
 
                 float crouchPitchOffset = isCrouched ? 4f : 0f;
@@ -469,6 +533,7 @@ namespace StarterAssets
             {
                 _weaponHolder = _currentWeaponObj.transform.parent;
                 _defaultWeaponHolderLocalPos = _weaponHolder.localPosition;
+                _defaultWeaponHolderLocalRot = _weaponHolder.localRotation;
             }
 
             if (_soldadoRoot == null || _currentWeaponObj == null) return;
@@ -531,9 +596,10 @@ namespace StarterAssets
             if (_weaponSlot == 4 || _weaponSlot == 5 || _weaponSlot == 6 || _weaponSlot == 7)
             {
                 bool isGrenadeSlot = (_weaponSlot == 5 || _weaponSlot == 6 || _weaponSlot == 7);
+                if (isGrenadeSlot && isLeft) return null; // La granada se sostiene solo con la mano derecha
                 Transform c4Main = FindChildRecursive(_currentWeaponObj.transform, isGrenadeSlot ? "Grenade_Main" : "C4_Main");
                 Transform c4Hand = FindChildRecursive(_currentWeaponObj.transform, isGrenadeSlot
-                    ? (isLeft ? "Grenade_LeftHand" : "Grenade_RightHand")
+                    ? "Grenade_RightHand"
                     : (isLeft ? "C4_LeftHand" : "C4_RightHand"));
                 if (c4Main == null || c4Hand == null) return null;
 

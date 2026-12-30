@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using Unity.AI.Navigation;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -18,11 +19,25 @@ namespace StarterAssets.EditorTools
         private const string ScenePath = "Assets/Scenes/SampleScene.unity";
         private const string OutputExePath = "Builds/Kereke.exe";
 
+        private static double _nextFlagCheckTime;
+
         static BuildKerekeWindows()
         {
+            EditorApplication.update -= PollFlag;
+            EditorApplication.update += PollFlag;
             if (File.Exists(FlagPath))
             {
                 EditorApplication.delayCall += RunFromFlag;
+            }
+        }
+
+        private static void PollFlag()
+        {
+            if (EditorApplication.timeSinceStartup < _nextFlagCheckTime) return;
+            _nextFlagCheckTime = EditorApplication.timeSinceStartup + 1.0;
+            if (!EditorApplication.isCompiling && !EditorApplication.isPlaying && File.Exists(FlagPath))
+            {
+                RunFromFlag();
             }
         }
 
@@ -164,6 +179,32 @@ namespace StarterAssets.EditorTools
                         $"[MAP OK] {targetName} | SpawnT={(spawnT != null)} | SpawnCT={(spawnCT != null)} | " +
                         $"BombMode={!isMansion} (A={(siteA != null && !isMansion)}, B={(siteB != null && !isMansion)}) | " +
                         $"NavMesh={(surface.navMeshData != null)}{(rebuiltNav ? " (rebuilt)" : "")} | Renderers={renderers} Colliders={colliders}");
+
+                    var texts = mapGo.GetComponentsInChildren<TMPro.TMP_Text>(true);
+                    for (int t = 0; t < texts.Length; t++)
+                    {
+                        var txt = texts[t];
+                        if (txt == null || string.IsNullOrWhiteSpace(txt.text)) continue;
+                        string trimmed = txt.text.Trim();
+                        if (trimmed.Contains("^") || trimmed.Contains("RUTA", StringComparison.OrdinalIgnoreCase) || trimmed.Contains("SITIO", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sb.AppendLine($"  [Sign] {targetName}/{txt.gameObject.name}: \"{trimmed}\" (fontSize={txt.fontSize:F1}, align={txt.alignment})");
+                        }
+                    }
+
+                    string bspCandidate = string.Equals(targetName, "Map_Inferno", StringComparison.OrdinalIgnoreCase)
+                        ? "Assets/Maps/de_inferno/maps/de_inferno.bsp"
+                        : (isMansion ? "Assets/Maps/cs_mansion/maps/cs_mansion.bsp" : null);
+                    if (!string.IsNullOrEmpty(bspCandidate))
+                    {
+                        var ladLogs = new System.Collections.Generic.List<string>();
+                        int ladCount = ImportBspMaps.EnsureBspLadderTriggersInMap(mapGo, bspCandidate, ladLogs);
+                        for (int l = 0; l < ladLogs.Count; l++)
+                        {
+                            sb.AppendLine($"  [Ladder] {ladLogs[l]}");
+                        }
+                        if (ladCount > 0) EditorUtility.SetDirty(mapGo);
+                    }
                 }
 
                 // Dejar exactamente un mapa oficial activo en la escena
@@ -188,6 +229,40 @@ namespace StarterAssets.EditorTools
                 PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
                 PlayerSettings.runInBackground = true;
 
+                const string logoAssetPath = "Assets/Icons/KerekeLogo.png";
+                if (File.Exists(logoAssetPath))
+                {
+                    AssetDatabase.ImportAsset(logoAssetPath, ImportAssetOptions.ForceUpdate);
+                    var importer = AssetImporter.GetAtPath(logoAssetPath) as TextureImporter;
+                    if (importer != null)
+                    {
+                        bool dirty = false;
+                        if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
+                        if (!importer.alphaIsTransparency) { importer.alphaIsTransparency = true; dirty = true; }
+                        if (importer.mipmapEnabled) { importer.mipmapEnabled = false; dirty = true; }
+                        if (importer.npotScale != TextureImporterNPOTScale.None) { importer.npotScale = TextureImporterNPOTScale.None; dirty = true; }
+                        if (!importer.isReadable) { importer.isReadable = true; dirty = true; }
+                        if (importer.maxTextureSize < 1024) { importer.maxTextureSize = 1024; dirty = true; }
+                        if (importer.textureCompression != TextureImporterCompression.Uncompressed) { importer.textureCompression = TextureImporterCompression.Uncompressed; dirty = true; }
+                        if (dirty) importer.SaveAndReimport();
+                    }
+
+                    var iconTex = AssetDatabase.LoadAssetAtPath<Texture2D>(logoAssetPath);
+                    if (iconTex != null)
+                    {
+                        PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { iconTex }, IconKind.Application);
+                        int[] iconSizes = PlayerSettings.GetIconSizes(NamedBuildTarget.Standalone, IconKind.Application);
+                        int count = (iconSizes != null && iconSizes.Length > 0) ? iconSizes.Length : 1;
+                        var standaloneIcons = new Texture2D[count];
+                        for (int i = 0; i < count; i++) standaloneIcons[i] = iconTex;
+                        PlayerSettings.SetIcons(NamedBuildTarget.Standalone, standaloneIcons, IconKind.Application);
+                        sb.AppendLine($"[Icon] Aplicado {logoAssetPath} ({iconTex.width}x{iconTex.height}) como icono principal y Standalone.");
+                    }
+                }
+
+                string expImportStatus = ImportExplosionGlb.EnsureImported(true);
+                sb.AppendLine($"[FX] {expImportStatus}");
+
                 AssetDatabase.SaveAssets();
                 EditorSceneManager.MarkSceneDirty(scene);
                 EditorSceneManager.SaveScene(scene);
@@ -209,6 +284,10 @@ namespace StarterAssets.EditorTools
 
                 if (summary.result == BuildResult.Succeeded)
                 {
+                    if (File.Exists("steam_appid.txt"))
+                    {
+                        File.Copy("steam_appid.txt", Path.Combine("Builds", "steam_appid.txt"), true);
+                    }
                     Debug.Log($"[Kereke] Build Windows completado: {Path.GetFullPath(OutputExePath)} ({summary.totalSize / (1024f * 1024f):F1} MB)");
                 }
                 else

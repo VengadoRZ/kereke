@@ -76,7 +76,7 @@ namespace StarterAssets
             new ActionDef { Action = GameAction.MoveLeft,     Label = "Mover izquierda",         DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.A) },
             new ActionDef { Action = GameAction.MoveRight,    Label = "Mover derecha",           DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.D) },
             new ActionDef { Action = GameAction.Jump,         Label = "Saltar",                  DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Space) },
-            new ActionDef { Action = GameAction.Stealth,      Label = "Sigilo (sin ruido)",      DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.LeftShift) },
+            new ActionDef { Action = GameAction.Stealth,      Label = "Sigilo",                  DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.LeftShift) },
             new ActionDef { Action = GameAction.Crouch,       Label = "Agacharse",               DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.LeftCtrl) },
             new ActionDef { Action = GameAction.Fire,         Label = "Disparar / Plantar C4",   DefaultBind = new KeyBind(BindingKind.Mouse, 0) },
             new ActionDef { Action = GameAction.Aim,          Label = "Apuntar / Puñalada",      DefaultBind = new KeyBind(BindingKind.Mouse, 1) },
@@ -84,10 +84,10 @@ namespace StarterAssets
             new ActionDef { Action = GameAction.Use,          Label = "Recoger / Desactivar C4", DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.E) },
             new ActionDef { Action = GameAction.Drop,         Label = "Soltar arma o C4",        DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.G) },
             new ActionDef { Action = GameAction.Inspect,      Label = "Inspeccionar arma",       DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.H) },
-            new ActionDef { Action = GameAction.Slot1,        Label = "Arma 1 (Principal)",      DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit1) },
-            new ActionDef { Action = GameAction.Slot2,        Label = "Arma 2 (Pistola)",        DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit2) },
-            new ActionDef { Action = GameAction.Slot3,        Label = "Arma 3 (Cuchillo)",       DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit3) },
-            new ActionDef { Action = GameAction.Slot4,        Label = "Granadas (ciclar)",       DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit4) },
+            new ActionDef { Action = GameAction.Slot1,        Label = "Arma principal",          DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit1) },
+            new ActionDef { Action = GameAction.Slot2,        Label = "Pistola",                 DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit2) },
+            new ActionDef { Action = GameAction.Slot3,        Label = "Cuchillo",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit3) },
+            new ActionDef { Action = GameAction.Slot4,        Label = "Granadas",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit4) },
             new ActionDef { Action = GameAction.Slot5,        Label = "Bomba C4",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Digit5) },
             new ActionDef { Action = GameAction.BuyMenu,      Label = "Tienda de Compra",        DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.B) },
             new ActionDef { Action = GameAction.Scoreboard,   Label = "Marcador",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)Key.Tab) },
@@ -97,7 +97,7 @@ namespace StarterAssets
             new ActionDef { Action = GameAction.MoveLeft,     Label = "Mover izquierda",         DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.A) },
             new ActionDef { Action = GameAction.MoveRight,    Label = "Mover derecha",           DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.D) },
             new ActionDef { Action = GameAction.Jump,         Label = "Saltar",                  DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Space) },
-            new ActionDef { Action = GameAction.Stealth,      Label = "Sigilo (sin ruido)",      DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.LeftShift) },
+            new ActionDef { Action = GameAction.Stealth,      Label = "Sigilo",                  DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.LeftShift) },
             new ActionDef { Action = GameAction.Crouch,       Label = "Agacharse",               DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.LeftControl) },
             new ActionDef { Action = GameAction.Fire,         Label = "Disparar / Plantar C4",   DefaultBind = new KeyBind(BindingKind.Mouse, 0) },
             new ActionDef { Action = GameAction.Aim,          Label = "Apuntar / Puñalada",      DefaultBind = new KeyBind(BindingKind.Mouse, 1) },
@@ -105,10 +105,10 @@ namespace StarterAssets
             new ActionDef { Action = GameAction.Use,          Label = "Recoger / Desactivar C4", DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.E) },
             new ActionDef { Action = GameAction.Drop,         Label = "Soltar arma o C4",        DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.G) },
             new ActionDef { Action = GameAction.Inspect,      Label = "Inspeccionar arma",       DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.H) },
-            new ActionDef { Action = GameAction.Slot1,        Label = "Arma 1 (Principal)",      DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha1) },
-            new ActionDef { Action = GameAction.Slot2,        Label = "Arma 2 (Pistola)",        DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha2) },
-            new ActionDef { Action = GameAction.Slot3,        Label = "Arma 3 (Cuchillo)",       DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha3) },
-            new ActionDef { Action = GameAction.Slot4,        Label = "Granadas (ciclar)",       DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha4) },
+            new ActionDef { Action = GameAction.Slot1,        Label = "Arma principal",          DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha1) },
+            new ActionDef { Action = GameAction.Slot2,        Label = "Pistola",                 DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha2) },
+            new ActionDef { Action = GameAction.Slot3,        Label = "Cuchillo",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha3) },
+            new ActionDef { Action = GameAction.Slot4,        Label = "Granadas",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha4) },
             new ActionDef { Action = GameAction.Slot5,        Label = "Bomba C4",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Alpha5) },
             new ActionDef { Action = GameAction.BuyMenu,      Label = "Tienda de Compra",        DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.B) },
             new ActionDef { Action = GameAction.Scoreboard,   Label = "Marcador",                DefaultBind = new KeyBind(BindingKind.Keyboard, (int)KeyCode.Tab) },
@@ -227,23 +227,7 @@ namespace StarterAssets
         public static bool IsHeld(GameAction action)
         {
             KeyBind b = GetBinding(action);
-            if (IsBindHeld(b)) return true;
-
-            // Comodín clásico: 'C' también agacha mientras Agachar siga por defecto en Ctrl Izq y 'C' no esté ocupado por otra acción
-#if ENABLE_INPUT_SYSTEM
-            if (action == GameAction.Crouch && b.Kind == BindingKind.Keyboard && b.Code == (int)Key.LeftCtrl)
-            {
-                if (!IsKeyboardKeyBoundToAny((int)Key.C) && Keyboard.current != null && Keyboard.current.cKey.isPressed)
-                    return true;
-            }
-#else
-            if (action == GameAction.Crouch && b.Kind == BindingKind.Keyboard && b.Code == (int)KeyCode.LeftControl)
-            {
-                if (!IsKeyboardKeyBoundToAny((int)KeyCode.C) && Input.GetKey(KeyCode.C))
-                    return true;
-            }
-#endif
-            return false;
+            return IsBindHeld(b);
         }
 
         public static bool WasPressedThisFrame(GameAction action)
@@ -370,15 +354,6 @@ namespace StarterAssets
                 }
             }
 #endif
-            return false;
-        }
-
-        private static bool IsKeyboardKeyBoundToAny(int code)
-        {
-            foreach (var kv in _bindings)
-            {
-                if (kv.Value.Kind == BindingKind.Keyboard && kv.Value.Code == code) return true;
-            }
             return false;
         }
 

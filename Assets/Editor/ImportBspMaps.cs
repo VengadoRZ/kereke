@@ -1386,6 +1386,66 @@ namespace StarterAssets.EditorTools
             Directory.CreateDirectory(norm);
         }
 
+        public static int EnsureBspLadderTriggersInMap(GameObject mapRoot, string bspPath, List<string> logReport = null)
+        {
+            if (mapRoot == null || string.IsNullOrEmpty(bspPath) || !File.Exists(bspPath)) return 0;
+
+            byte[] data = File.ReadAllBytes(bspPath);
+            if (data.Length < 128 || BitConverter.ToInt32(data, 0) != 30) return 0;
+
+            int[] lumpOff = new int[15];
+            int[] lumpLen = new int[15];
+            for (int i = 0; i < 15; i++)
+            {
+                lumpOff[i] = BitConverter.ToInt32(data, 4 + i * 8);
+                lumpLen[i] = BitConverter.ToInt32(data, 4 + i * 8 + 4);
+            }
+
+            List<BspEntity> entities = ParseEntities(data, lumpOff[0], lumpLen[0]);
+            BspModel[] models = ParseModels(data, lumpOff[14], lumpLen[14]);
+
+            for (int i = mapRoot.transform.childCount - 1; i >= 0; i--)
+            {
+                var ch = mapRoot.transform.GetChild(i);
+                if (ch != null && ch.name.StartsWith("Kereke_Ladder_", StringComparison.OrdinalIgnoreCase))
+                {
+                    UnityEngine.Object.DestroyImmediate(ch.gameObject);
+                }
+            }
+
+            int created = 0;
+            for (int i = 0; i < entities.Count; i++)
+            {
+                var ent = entities[i];
+                if (!string.Equals(ent.ClassName, "func_ladder", StringComparison.OrdinalIgnoreCase)) continue;
+                string mStr = ent.Get("model");
+                if (string.IsNullOrEmpty(mStr) || !mStr.StartsWith("*") || !int.TryParse(mStr.Substring(1), out int mIdx)) continue;
+                if (mIdx < 0 || mIdx >= models.Length) continue;
+
+                Vector3 entOrigin = ParseVector3(ent.Get("origin"), Vector3.zero);
+                Vector3 minU = BspToUnity(entOrigin + models[mIdx].Mins);
+                Vector3 maxU = BspToUnity(entOrigin + models[mIdx].Maxs);
+                Vector3 bMin = Vector3.Min(minU, maxU);
+                Vector3 bMax = Vector3.Max(minU, maxU);
+
+                Vector3 center = (bMin + bMax) * 0.5f;
+                Vector3 size = (bMax - bMin) + new Vector3(0.50f, 0.30f, 0.50f);
+
+                var go = new GameObject($"Kereke_Ladder_{created + 1}");
+                go.transform.SetParent(mapRoot.transform, false);
+                go.transform.position = center;
+                var box = go.AddComponent<BoxCollider>();
+                box.isTrigger = true;
+                box.size = size;
+                go.AddComponent<TacticalLadder>();
+                EditorUtility.SetDirty(go);
+
+                created++;
+                logReport?.Add($"{mapRoot.name}/{go.name}: center={center}, size={size}");
+            }
+            return created;
+        }
+
         private static void SaveOrReplaceAsset(Mesh mesh, string path)
         {
             Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(path);
