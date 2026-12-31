@@ -70,7 +70,7 @@ namespace StarterAssets
     }
 
     /// <summary>
-    /// Controla el bucle completo de rondas Terroristas vs Policías (spawns, bots con IA, economía, C4, marcador y reinicio).
+    /// Controla el bucle completo de rondas Terroristas vs Policias (spawns, bots con IA, economia, C4, marcador y reinicio).
     /// </summary>
     public class MatchRoundManager : MonoBehaviour
     {
@@ -170,7 +170,7 @@ namespace StarterAssets
             "Yarisma",
             "Zuleidy",
             "Oneyder",
-            "Dólar",
+            "Dolar",
             "Yender",
             "Yorbin",
             "Yenderzon",
@@ -1682,7 +1682,7 @@ namespace StarterAssets
         private GameObject ResolvePickupVisualTemplate(int slotNumber, string weaponName)
         {
             if (slotNumber == 4) return _playerWm != null ? _playerWm.c4WorldPrefab : null;
-            if (slotNumber >= 5) return null; // Granadas y Kit de desactivación construyen su propio modelo 3D
+            if (slotNumber >= 5) return null; // Granadas y Kit de desactivacion construyen su propio modelo 3D
             return ResolveWeaponVisualTemplate(slotNumber, weaponName);
         }
 
@@ -2505,8 +2505,15 @@ namespace StarterAssets
                 RoundBannerTitle = matchWinTeam == PlayerTeam.Terrorist
                     ? "¡TERRORISTAS GANAN LA PARTIDA!"
                     : "¡POLICÍAS GANAN LA PARTIDA!";
-                RoundBannerSubtitle = $"{(playerWon ? "¡VICTORIA DE TU EQUIPO!" : "DERROTA")}  •  Final {TerroristScore} - {CTScore}{(IsOvertime ? " (Tiempo Extra 15)" : "")}" +
-                                      (string.IsNullOrEmpty(LastRoundMvpSummary) ? string.Empty : $"  •  {LastRoundMvpSummary}");
+                string mvpPart = string.IsNullOrEmpty(LastRoundMvpSummary) ? string.Empty : $"  •  {LastRoundMvpSummary}";
+                string tabHint = $"\nMantén [{KerekeInput.GetLabel(GameAction.Scoreboard)}] para ver la tabla final";
+                RoundBannerSubtitle = $"{(playerWon ? "¡VICTORIA DE TU EQUIPO!" : "DERROTA")}  •  Final {TerroristScore} - {CTScore}{(IsOvertime ? " (Tiempo Extra 15)" : "")}{mvpPart}{tabHint}";
+
+                if (KerekeNetworkManager.Instance != null && KerekeNetworkManager.Instance.IsHostSession && NetworkMatchState.Instance != null)
+                {
+                    string netSubtitle = $"Final {TerroristScore} - {CTScore}{(IsOvertime ? " (Tiempo Extra 15)" : "")}{mvpPart}{tabHint}";
+                    NetworkMatchState.Instance.SyncRoundBannerClientRpc(RoundBannerTitle, netSubtitle, 10.5f);
+                }
 
                 Debug.Log($"[Kereke FIN DE PARTIDA] {RoundBannerTitle} | Marcador Final T:{TerroristScore} - CT:{CTScore}");
                 _roundEndRoutine = StartCoroutine(FinishMatchAfterDelay());
@@ -2558,7 +2565,7 @@ namespace StarterAssets
 
         private IEnumerator FinishMatchAfterDelay()
         {
-            yield return new WaitForSeconds(5.5f);
+            yield return new WaitForSeconds(10.5f);
             ReturnToMainMenu();
             GameMenuUI.Instance?.SetScreen(MenuScreen.Lobby);
         }

@@ -339,7 +339,7 @@ namespace StarterAssets
         }
 
         [Rpc(SendTo.ClientsAndHost)]
-        public void SyncRoundBannerClientRpc(FixedString64Bytes title, FixedString128Bytes subtitle, float duration)
+        public void SyncRoundBannerClientRpc(FixedString64Bytes title, FixedString512Bytes subtitle, float duration)
         {
             if (IsServer) return;
             MatchRoundManager.Instance?.ApplyClientRoundBanner(title.ToString(), subtitle.ToString(), duration);

@@ -100,6 +100,8 @@ namespace StarterAssets
         private bool _wasSniperZoomed = false;
         private float _nextC4ClickTime = 0f;
         private float _lastRicochetTime = -10f;
+        private float _lastFlashRingTime = -10f;
+        private static AudioClip _flashRingClip;
 
         [Header("Economy & Shop")]
         public int startingMoney = 800;
@@ -1356,6 +1358,39 @@ namespace StarterAssets
                 _flashBlindTimer = duration;
                 _flashBlindDuration = duration;
             }
+            if (audioSource != null && Time.time - _lastFlashRingTime >= 1.05f)
+            {
+                _lastFlashRingTime = Time.time;
+                var clip = GetOrCreateFlashRingClip();
+                if (clip != null)
+                {
+                    float intensity = Mathf.Clamp01(duration / 3.8f);
+                    audioSource.PlayOneShot(clip, Mathf.Lerp(0.08f, 0.22f, intensity));
+                }
+            }
+        }
+
+        private static AudioClip GetOrCreateFlashRingClip()
+        {
+            if (_flashRingClip != null) return _flashRingClip;
+            const int sr = 44100;
+            const float dur = 1.35f;
+            int len = Mathf.RoundToInt(sr * dur);
+            var clip = AudioClip.Create("Kereke_FlashRing_Mild", len, 1, sr, false);
+            float[] data = new float[len];
+            for (int i = 0; i < len; i++)
+            {
+                float t = i / (float)sr;
+                float fadeIn = Mathf.Clamp01(t / 0.07f);
+                float decay = Mathf.Exp(-t * 2.5f);
+                float tailFade = Mathf.Clamp01((dur - t) / 0.15f);
+                float tone = Mathf.Sin(2f * Mathf.PI * 1620f * t) * 0.55f +
+                             Mathf.Sin(2f * Mathf.PI * 2040f * t) * 0.35f;
+                data[i] = tone * fadeIn * decay * tailFade * 0.26f;
+            }
+            clip.SetData(data, 0);
+            _flashRingClip = clip;
+            return _flashRingClip;
         }
 
         private void AddDamageIndicatorHit(Vector3 sourcePos, float duration)

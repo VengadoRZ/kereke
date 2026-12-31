@@ -472,21 +472,30 @@ namespace StarterAssets
             // Weapon Switch Bar removed in favor of persistent bottom-right CS2 weapon inventory stack
 
             // Round Banner
-            var rBanner = TacticalUIHelper.CreatePanelCard(centerRoot, "RoundBanner", new Vector2(840f, 118f), new Color(0.03f, 0.05f, 0.07f, 0.86f), TacticalUIHelper.PanelBorder, false);
+            var rBanner = TacticalUIHelper.CreatePanelCard(centerRoot, "RoundBanner", new Vector2(920f, 138f), new Color(0.03f, 0.05f, 0.07f, 0.88f), TacticalUIHelper.PanelBorder, false);
             _roundBannerObj = rBanner.gameObject;
             rBanner.rectTransform.anchoredPosition = new Vector2(0f, 175f);
 
-            _roundBannerTitleLbl = TacticalUIHelper.CreateLabel(rBanner.transform, "BannerTitle", "", 36f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Center, true, true);
-            _roundBannerTitleLbl.rectTransform.anchorMin = new Vector2(0f, 0.45f);
+            _roundBannerTitleLbl = TacticalUIHelper.CreateLabel(rBanner.transform, "BannerTitle", "", 34f, TacticalUIHelper.GoldAccent, TextAlignmentOptions.Center, true, true);
+            _roundBannerTitleLbl.textWrappingMode = TextWrappingModes.Normal;
+            _roundBannerTitleLbl.enableAutoSizing = true;
+            _roundBannerTitleLbl.fontSizeMin = 24f;
+            _roundBannerTitleLbl.fontSizeMax = 34f;
+            _roundBannerTitleLbl.rectTransform.anchorMin = new Vector2(0f, 0.50f);
             _roundBannerTitleLbl.rectTransform.anchorMax = new Vector2(1f, 1f);
-            _roundBannerTitleLbl.rectTransform.offsetMin = new Vector2(16f, 0f);
-            _roundBannerTitleLbl.rectTransform.offsetMax = new Vector2(-16f, -10f);
+            _roundBannerTitleLbl.rectTransform.offsetMin = new Vector2(26f, 0f);
+            _roundBannerTitleLbl.rectTransform.offsetMax = new Vector2(-26f, -10f);
 
-            _roundBannerSubLbl = TacticalUIHelper.CreateLabel(rBanner.transform, "BannerSub", "", 22f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.Center, false, true);
+            _roundBannerSubLbl = TacticalUIHelper.CreateLabel(rBanner.transform, "BannerSub", "", 20f, TacticalUIHelper.TextPrimary, TextAlignmentOptions.Center, false, true);
+            _roundBannerSubLbl.textWrappingMode = TextWrappingModes.Normal;
+            _roundBannerSubLbl.enableAutoSizing = true;
+            _roundBannerSubLbl.fontSizeMin = 14f;
+            _roundBannerSubLbl.fontSizeMax = 20f;
+            _roundBannerSubLbl.lineSpacing = 3f;
             _roundBannerSubLbl.rectTransform.anchorMin = new Vector2(0f, 0f);
-            _roundBannerSubLbl.rectTransform.anchorMax = new Vector2(1f, 0.48f);
-            _roundBannerSubLbl.rectTransform.offsetMin = new Vector2(16f, 8f);
-            _roundBannerSubLbl.rectTransform.offsetMax = new Vector2(-16f, 0f);
+            _roundBannerSubLbl.rectTransform.anchorMax = new Vector2(1f, 0.52f);
+            _roundBannerSubLbl.rectTransform.offsetMin = new Vector2(26f, 10f);
+            _roundBannerSubLbl.rectTransform.offsetMax = new Vector2(-26f, -2f);
 
             // Death Overlay (only while falling before spectator takes over)
             var deathBg = TacticalUIHelper.CreateImageRect(centerRoot, "DeathOverlay", new Color(0.18f, 0f, 0f, 0.34f), null, false, false);

@@ -122,6 +122,7 @@ namespace StarterAssets
             rb.angularVelocity = new Vector3(Random.Range(-8f, 8f), Random.Range(-8f, 8f), Random.Range(-8f, 8f));
 
             BuildWorldVisual(go.transform, type);
+            AttachFlightTrail(go, type);
 
             var g = go.AddComponent<ThrownGrenade>();
             g.type = type;
@@ -591,6 +592,37 @@ namespace StarterAssets
             src.clip = clip;
             src.Play();
             Destroy(sfxGo, clip.length + 0.2f);
+        }
+
+        private static Material _trailMat;
+        private static void AttachFlightTrail(GameObject go, GrenadeType type)
+        {
+            var tr = go.AddComponent<TrailRenderer>();
+            tr.time = 0.42f;
+            tr.minVertexDistance = 0.12f;
+            tr.startWidth = 0.048f;
+            tr.endWidth = 0.004f;
+            tr.numCornerVertices = 2;
+            tr.numCapVertices = 2;
+            tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            tr.receiveShadows = false;
+            if (_trailMat == null)
+            {
+                var sh = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit");
+                _trailMat = new Material(sh);
+            }
+            tr.sharedMaterial = _trailMat;
+
+            Color c = type == GrenadeType.HE
+                ? new Color(1.00f, 0.34f, 0.18f, 0.62f)
+                : (type == GrenadeType.Flash
+                    ? new Color(0.84f, 0.94f, 1.00f, 0.56f)
+                    : new Color(0.74f, 0.80f, 0.86f, 0.44f));
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(c, 0f), new GradientColorKey(c, 1f) },
+                new[] { new GradientAlphaKey(c.a, 0f), new GradientAlphaKey(0f, 1f) });
+            tr.colorGradient = grad;
         }
 
         private static GameObject _heExplosionPrefab;
